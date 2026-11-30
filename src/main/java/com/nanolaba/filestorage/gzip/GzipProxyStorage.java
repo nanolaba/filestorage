@@ -103,9 +103,13 @@ public class GzipProxyStorage implements IStorage {
 
             Thread thread2 = new Thread(() -> {
                 try {
-                    SaveResult result = originalStorage.save(id, input);
+                    originalStorage.save(id, input);
                     if (filesizeStorage != null) {
-                        saveFilesize(id, result.getBytesSaved());
+                        // The original (uncompressed) size, as size() promises: the storage has saved
+                        // the compressed bytes. totalRead is final here: the original storage has read
+                        // the pipe to its end, and the compressing thread closes the pipe only after
+                        // counting the last block.
+                        saveFilesize(id, totalRead.get());
                     }
                 } catch (StorageException e) {
                     throw new RuntimeException(e);
@@ -176,7 +180,9 @@ public class GzipProxyStorage implements IStorage {
     private long getFilesizeFromStorage(Long id) throws StorageException {
         try {
             if (filesizeStorage.isExists(id)) {
-                return Long.parseLong(IOUtils.toString(filesizeStorage.readAsStream(id), StandardCharsets.UTF_8));
+                try (InputStream in = filesizeStorage.readAsStream(id)) {
+                    return Long.parseLong(IOUtils.toString(in, StandardCharsets.UTF_8));
+                }
             } else {
                 long res = geFileSizeWithFullReading(id);
                 saveFilesize(id, res);

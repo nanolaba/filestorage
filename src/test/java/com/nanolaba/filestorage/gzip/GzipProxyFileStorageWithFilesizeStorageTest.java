@@ -22,6 +22,7 @@ public class GzipProxyFileStorageWithFilesizeStorageTest extends AbstractStorage
 
         GzipProxyStorage gzipStorage = new GzipProxyStorage();
         gzipStorage.setOriginalStorage(fileStorage);
+        gzipStorage.setFilesizeStorage(filesizeStorage);
         return gzipStorage;
     }
 
