@@ -1,0 +1,165 @@
+package com.nanolaba.filestorage.plain;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * How a {@link FileStorage} names its files: the extension of the data files and the number of digits in a
+ * directory name. It is the format of the storage on disk, so it is kept in {@code <root>/storage.properties} and a
+ * {@code FileStorage} set up differently refuses the directory instead of finding it empty and writing its files
+ * next to the others. Versions before 0.3.0 neither read nor write this file.
+ */
+public final class StorageLayout {
+
+    public static final String FILENAME = "storage.properties";
+    public static final String DATAFILE_EXTENSION = "datafileExtension";
+    public static final String MAX_SUBDIR_NAME_LENGTH = "maxSubdirNameLength";
+
+    /**
+     * A data file, a temporary file of a save or of the converter: an id and what follows its first dot.
+     */
+    private static final Pattern ID_FILE = Pattern.compile("(-?\\d+)\\.(.+)");
+    private static final Pattern ID_DIRECTORY = Pattern.compile("-?\\d+");
+    private static final String TEMP_SUFFIX = ".tmp";
+
+    private static final AtomicLong TEMP_NAMES = new AtomicLong(System.nanoTime());
+
+    private final String datafileExtension;
+    private final int maxSubdirNameLength;
+
+    public StorageLayout(String datafileExtension, int maxSubdirNameLength) {
+        this.datafileExtension = Objects.requireNonNull(datafileExtension, "datafileExtension");
+        this.maxSubdirNameLength = maxSubdirNameLength;
+    }
+
+    public String getDatafileExtension() {
+        return datafileExtension;
+    }
+
+    public int getMaxSubdirNameLength() {
+        return maxSubdirNameLength;
+    }
+
+    /**
+     * The layout kept in the root, or {@code null} if it has none: a new storage or one written before 0.3.0.
+     */
+    public static StorageLayout read(Path root) throws IOException {
+        Properties properties = new Properties();
+        try (InputStream in = Files.newInputStream(root.resolve(FILENAME))) {
+            properties.load(in);
+        } catch (NoSuchFileException e) {
+            return null;
+        }
+        String extension = properties.getProperty(DATAFILE_EXTENSION);
+        String length = properties.getProperty(MAX_SUBDIR_NAME_LENGTH);
+        if (extension == null || length == null) {
+            throw new IOException(root.resolve(FILENAME) + " has no " + DATAFILE_EXTENSION + " or "
+                    + MAX_SUBDIR_NAME_LENGTH);
+        }
+        try {
+            return new StorageLayout(extension.trim(), Integer.parseInt(length.trim()));
+        } catch (NumberFormatException e) {
+            throw new IOException(root.resolve(FILENAME) + " has a damaged " + MAX_SUBDIR_NAME_LENGTH, e);
+        }
+    }
+
+    /**
+     * Keeps the layout in the root; the file appears whole or not at all.
+     */
+    public void write(Path root) throws IOException {
+        Properties properties = new Properties();
+        properties.setProperty(DATAFILE_EXTENSION, datafileExtension);
+        properties.setProperty(MAX_SUBDIR_NAME_LENGTH, String.valueOf(maxSubdirNameLength));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        properties.store(bytes, "The layout of the files of this storage: change it only with the files");
+
+        Path target = root.resolve(FILENAME);
+        Path temp = root.resolve(FILENAME + "." + Long.toString(TEMP_NAMES.incrementAndGet(), 36) + TEMP_SUFFIX);
+        try {
+            Files.write(temp, bytes.toByteArray());
+            AtomicMove.replace(temp, target);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    /**
+     * How the files of a storage written before the layout was kept differ from this layout, or {@code null} if
+     * they don't. Walks down one branch of the tree to the first data files, so it reads a few directories, not the
+     * whole storage.
+     */
+    String differenceFromFiles(Path root) throws IOException {
+        Path directory = root;
+        while (directory != null) {
+            List<Path> files = new ArrayList<>();
+            Path firstSubdirectory = null;
+            try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
+                for (Path entry : entries) {
+                    String name = entry.getFileName().toString();
+                    if (Files.isDirectory(entry)) {
+                        if (ID_DIRECTORY.matcher(name).matches()) {
+                            if (name.length() != maxSubdirNameLength) {
+                                return "directories of " + name.length() + " digits, like " + root.relativize(entry);
+                            }
+                            if (firstSubdirectory == null || name.compareTo(firstSubdirectory.getFileName().toString()) < 0) {
+                                firstSubdirectory = entry;
+                            }
+                        }
+                    } else if (!name.endsWith(TEMP_SUFFIX)) {
+                        files.add(entry);
+                    }
+                }
+            }
+            String otherFile = null;
+            for (Path file : files) {
+                Matcher matcher = ID_FILE.matcher(file.getFileName().toString());
+                if (matcher.matches()) {
+                    if (matcher.group(2).equals(datafileExtension)) {
+                        return null;
+                    }
+                    otherFile = root.relativize(file).toString();
+                }
+            }
+            if (otherFile != null) {
+                return "files like " + otherFile;
+            }
+            directory = firstSubdirectory;
+        }
+        return null;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof StorageLayout)) {
+            return false;
+        }
+        StorageLayout that = (StorageLayout) o;
+        return maxSubdirNameLength == that.maxSubdirNameLength && datafileExtension.equals(that.datafileExtension);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(datafileExtension, maxSubdirNameLength);
+    }
+
+    @Override
+    public String toString() {
+        return "files *." + datafileExtension + " in directories of " + maxSubdirNameLength + " digits";
+    }
+}

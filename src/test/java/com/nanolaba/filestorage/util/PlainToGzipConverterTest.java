@@ -78,7 +78,7 @@ public class PlainToGzipConverterTest {
         converter.startConvertion();
 
         try (Stream<Path> files = Files.walk(root)) {
-            assertEquals(List.of("1.gz", "123/4.gz", "info.properties"), files.filter(Files::isRegularFile)
+            assertEquals(List.of("1.gz", "123/4.gz", "info.properties", "storage.properties"), files.filter(Files::isRegularFile)
                     .map(p -> root.relativize(p).toString().replace('\\', '/')).sorted().collect(Collectors.toList()));
         }
     }

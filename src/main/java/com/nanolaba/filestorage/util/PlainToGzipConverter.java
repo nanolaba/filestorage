@@ -1,6 +1,7 @@
 package com.nanolaba.filestorage.util;
 
 import com.nanolaba.filestorage.gzip.GzipCompressingInputStream;
+import com.nanolaba.filestorage.plain.StorageLayout;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -8,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.zip.Deflater;
 
@@ -67,6 +69,19 @@ public class PlainToGzipConverter {
 
     public void startConvertion() throws IOException {
         convertFolder(new File(rootFolder));
+        changeLayout(Paths.get(rootFolder));
+    }
+
+    /**
+     * Once every file is converted, the storage keeps the new extension, so a {@code FileStorage} with it accepts
+     * the directory and one with the old extension refuses it. A storage without a kept layout is checked against
+     * its files, which are converted by now.
+     */
+    private void changeLayout(Path root) throws IOException {
+        StorageLayout layout = StorageLayout.read(root);
+        if (layout != null && layout.getDatafileExtension().equals(sourceFileExtention)) {
+            new StorageLayout(destFileExtention, layout.getMaxSubdirNameLength()).write(root);
+        }
     }
 
     protected void convertFolder(File folder) throws IOException {

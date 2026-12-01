@@ -31,7 +31,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * The decimal id is cut into groups of {@link #getMaxSubdirNameLength()} digits: every group but the last is a
  * directory, the last one is the file name. With the defaults the file with id 1234567 is
  * {@code <root>/123/456/7.dt}. This layout is the storage format: storages written by earlier versions are read
- * as they are.
+ * as they are, and the root keeps it in {@link StorageLayout#FILENAME}, so a storage set up for another layout
+ * refuses the directory.
  * <p>
  * A file is written to a temporary file next to it and then renamed over the old version, so a reader never sees a
  * half-written file and a failed save leaves the previous version in place. With {@link #setSyncOnSave sync on save}
@@ -63,6 +64,7 @@ public class FileStorage implements IStorage {
     private int maxSubdirNameLength = 3;
     private int bufferSize = 64 * 1024;
     private boolean syncOnSave = true;
+    private boolean createRootDirectory = true;
     private volatile boolean directorySyncFailed;
     private volatile FileStorageInfo storageInfo;
 
@@ -74,7 +76,14 @@ public class FileStorage implements IStorage {
         return maxSubdirNameLength;
     }
 
+    /**
+     * Part of the format on disk: see {@link StorageLayout}.
+     */
     public void setMaxSubdirNameLength(int maxSubdirNameLength) {
+        if (maxSubdirNameLength <= 0) {
+            throw new IllegalArgumentException("The length of a directory name must be positive: "
+                    + maxSubdirNameLength);
+        }
         this.maxSubdirNameLength = maxSubdirNameLength;
     }
 
@@ -97,7 +106,22 @@ public class FileStorage implements IStorage {
         return datafileExtension;
     }
 
+    /**
+     * The extension without the dot, such as {@code dt} or {@code gz}. Part of the format on disk: see
+     * {@link StorageLayout}.
+     */
     public void setDatafileExtension(String datafileExtension) {
+        if (datafileExtension == null || datafileExtension.isEmpty()) {
+            throw new IllegalArgumentException("The data file extension is empty");
+        }
+        if (datafileExtension.startsWith(".")) {
+            throw new IllegalArgumentException("The data file extension goes without the dot: " + datafileExtension);
+        }
+        // Windows drops a dot or a space at the end of a file name.
+        if (datafileExtension.endsWith(".") || datafileExtension.endsWith(" ")
+                || datafileExtension.indexOf('/') >= 0 || datafileExtension.indexOf('\\') >= 0) {
+            throw new IllegalArgumentException("Not a file name extension: '" + datafileExtension + "'");
+        }
         this.datafileExtension = datafileExtension;
     }
 
@@ -109,11 +133,64 @@ public class FileStorage implements IStorage {
         this.rootDirectory = rootDirectory.getAbsolutePath();
     }
 
+    /**
+     * Opens the storage in the root directory: creates the directory if it is missing and {@link
+     * #setCreateRootDirectory allowed}, and checks that its files are laid out as this storage is set up (see
+     * {@link StorageLayout}).
+     */
     public void init() throws StorageException {
         if (rootDirectory == null) {
             throw new StorageException("The root directory is not set", null);
         }
-        storageInfo = createFileStorage();
+        Path root = Paths.get(rootDirectory).toAbsolutePath();
+        if (!Files.isDirectory(root)) {
+            if (!createRootDirectory) {
+                throw new StorageException("The root directory of the storage does not exist: " + root, null);
+            }
+            LOG.log(System.Logger.Level.INFO, "Creating a new storage in " + root);
+        }
+        FileStorageInfo info = createFileStorage();
+        checkLayout(root);
+        storageInfo = info;
+    }
+
+    private void checkLayout(Path root) throws StorageException {
+        StorageLayout layout = new StorageLayout(datafileExtension, maxSubdirNameLength);
+        try {
+            StorageLayout kept = StorageLayout.read(root);
+            if (kept != null) {
+                if (!kept.equals(layout)) {
+                    throw new StorageException("The storage in " + root + " keeps " + kept + " (see "
+                            + StorageLayout.FILENAME + "), but this FileStorage is set up for " + layout, null);
+                }
+                return;
+            }
+            String difference = layout.differenceFromFiles(root);
+            if (difference != null) {
+                throw new StorageException("The storage in " + root + " has " + difference
+                        + ", but this FileStorage is set up for " + layout, null);
+            }
+        } catch (IOException e) {
+            throw new StorageException("Can't read the layout of the storage in " + root, e, null);
+        }
+        try {
+            layout.write(root);
+        } catch (IOException e) {
+            // A storage this process only reads: it is checked against its files every time instead.
+            LOG.log(System.Logger.Level.DEBUG, "Can't keep the layout of the storage in " + root, e);
+        }
+    }
+
+    public boolean isCreateRootDirectory() {
+        return createRootDirectory;
+    }
+
+    /**
+     * Whether {@link #init()} creates a missing root directory. On by default; turn it off where the storage
+     * already exists, so a misspelt path fails instead of starting an empty storage.
+     */
+    public void setCreateRootDirectory(boolean createRootDirectory) {
+        this.createRootDirectory = createRootDirectory;
     }
 
     protected FileStorageInfo createFileStorage() throws StorageException {

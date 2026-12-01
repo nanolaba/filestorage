@@ -189,6 +189,98 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
     }
 
     @Test
+    void theLayoutSettingsMustGiveValidFileNames() {
+        FileStorage storage = new FileStorage();
+
+        assertThrows(IllegalArgumentException.class, () -> storage.setMaxSubdirNameLength(0));
+        assertThrows(IllegalArgumentException.class, () -> storage.setDatafileExtension(null));
+        assertThrows(IllegalArgumentException.class, () -> storage.setDatafileExtension(""));
+        assertThrows(IllegalArgumentException.class, () -> storage.setDatafileExtension(".gz"));
+        // Windows drops a dot or a space at the end of a name: "123." would be the directory "123".
+        assertThrows(IllegalArgumentException.class, () -> storage.setDatafileExtension("gz."));
+        assertThrows(IllegalArgumentException.class, () -> storage.setDatafileExtension("gz "));
+        assertThrows(IllegalArgumentException.class, () -> storage.setDatafileExtension("a/gz"));
+        assertThrows(IllegalArgumentException.class, () -> storage.setDatafileExtension("a\\gz"));
+        storage.setDatafileExtension("tar.gz");
+    }
+
+    @Test
+    void aStorageSetUpForAnotherExtensionIsRefused() throws Exception {
+        storage.save(1L, bytes("a"));
+
+        StorageException e = assertThrows(StorageException.class, () -> fileStorage(tempDir, "gz", 3));
+
+        assertTrue(e.getMessage().contains("*.dt") && e.getMessage().contains("*.gz"), e.getMessage());
+    }
+
+    @Test
+    void aStorageSetUpForAnotherGroupLengthIsRefused() throws Exception {
+        storage.save(1L, bytes("a"));
+
+        assertThrows(StorageException.class, () -> fileStorage(tempDir, "dt", 2));
+    }
+
+    @Test
+    void anEmptyStorageIsRefusedToo() throws Exception {
+        Path root = tempDir.resolve("empty");
+        fileStorage(root, "gz", 3);
+
+        assertThrows(StorageException.class, () -> fileStorage(root, "dt", 3));
+    }
+
+    @Test
+    void aStorageWrittenByEarlierVersionsIsCheckedAgainstItsFiles() throws Exception {
+        Path root = tempDir.resolve("old");
+        Files.createDirectories(root.resolve("123/456"));
+        Files.writeString(root.resolve("123/456/7.gz"), "a");
+
+        assertThrows(StorageException.class, () -> fileStorage(root, "dt", 3));
+        assertThrows(StorageException.class, () -> fileStorage(root, "gz", 2));
+
+        fileStorage(root, "gz", 3);
+        assertThrows(StorageException.class, () -> fileStorage(root, "dt", 3), "once its layout is kept");
+    }
+
+    @Test
+    void temporaryFilesDontTellTheLayout() throws Exception {
+        Path root = tempDir.resolve("old");
+        Files.createDirectories(root.resolve("123"));
+        Files.writeString(root.resolve("4.gz.1a2b.tmp"), "a");
+        Files.writeString(root.resolve("123/5.dt"), "b");
+
+        assertEquals("b", text(fileStorage(root, "dt", 3).readAsStream(1235L)));
+    }
+
+    @Test
+    void aMissingRootIsCreatedByDefault() throws Exception {
+        Path root = tempDir.resolve("new");
+
+        fileStorage(root).save(1L, bytes("a"));
+
+        assertEquals("a", Files.readString(root.resolve("1.dt")));
+    }
+
+    @Test
+    void aMissingRootIsRefusedWhenItMustExist() {
+        Path root = tempDir.resolve("misspelt");
+        FileStorage storage = new FileStorage();
+        storage.setRootDirectory(root.toString());
+        storage.setCreateRootDirectory(false);
+
+        assertThrows(StorageException.class, storage::init);
+        assertFalse(Files.exists(root));
+    }
+
+    private static FileStorage fileStorage(Path dir, String extension, int groupLength) throws Exception {
+        FileStorage storage = new FileStorage();
+        storage.setRootDirectory(dir.toString());
+        storage.setDatafileExtension(extension);
+        storage.setMaxSubdirNameLength(groupLength);
+        storage.init();
+        return storage;
+    }
+
+    @Test
     void concurrentReplacementsOfAFileLeaveOneCompleteVersion() throws Exception {
         int size = 256 * KB;
 
@@ -356,12 +448,13 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
     }
 
     /**
-     * The files of the storage but its statistics.
+     * The files of the storage but its statistics and layout.
      */
     private static List<String> filesIn(Path dir) throws IOException {
         try (Stream<Path> files = Files.walk(dir)) {
             return files.filter(Files::isRegularFile)
                     .filter(p -> !p.getFileName().toString().equals("info.properties"))
+                    .filter(p -> !p.getFileName().toString().equals(StorageLayout.FILENAME))
                     .map(p -> dir.relativize(p).toString().replace('\\', '/'))
                     .sorted()
                     .collect(Collectors.toList());
