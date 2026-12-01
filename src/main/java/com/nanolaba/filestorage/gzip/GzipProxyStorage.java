@@ -3,6 +3,7 @@ package com.nanolaba.filestorage.gzip;
 import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
+import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.IdLocks;
@@ -127,6 +128,57 @@ public class GzipProxyStorage implements IStorage {
                 throw e;
             }
         });
+    }
+
+    /**
+     * Compresses the stream into a file staged in the original storage. The commit replaces the file and keeps its
+     * size as one step for the id, like {@link #save}.
+     */
+    @Override
+    public StagedSave stage(Long id, InputStream in) throws StorageException {
+        InputStream opened = in;
+        StagedSave original;
+        DigestInputStream hashed;
+        GzipCompressingInputStream gzip;
+        try {
+            Objects.requireNonNull(id, "id");
+            hashed = Sha256.digesting(in);
+            gzip = new GzipCompressingInputStream(hashed, compressionLevel, bufferSize);
+            opened = gzip;
+            original = originalStorage.stage(id, gzip);
+        } catch (StorageException e) {
+            closeQuietly(opened, e);
+            throw new StorageException("Can't save file", e, id);
+        } catch (RuntimeException e) {
+            closeQuietly(opened, e);
+            throw e;
+        }
+        SaveResult result = new SaveResult(gzip.getBytesRead(), Sha256.hex(hashed.getMessageDigest()));
+        return new StagedSave() {
+            @Override
+            public SaveResult getResult() {
+                return result;
+            }
+
+            @Override
+            public void commit() throws StorageException {
+                locks.withLock(id, () -> {
+                    if (filesizeStorage != null) {
+                        filesizeStorage.delete(id);
+                    }
+                    original.commit();
+                    if (filesizeStorage != null) {
+                        keepSize(id, result.getBytesSaved());
+                    }
+                    return null;
+                });
+            }
+
+            @Override
+            public void discard() {
+                original.discard();
+            }
+        };
     }
 
     @Override

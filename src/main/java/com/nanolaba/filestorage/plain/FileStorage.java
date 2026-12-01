@@ -3,6 +3,7 @@ package com.nanolaba.filestorage.plain;
 import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
+import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.IdLocks;
@@ -262,6 +263,18 @@ public class FileStorage implements IStorage {
 
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
+        try (StagedSave staged = stage(id, in)) {
+            staged.commit();
+            return staged.getResult();
+        }
+    }
+
+    /**
+     * Writes the file next to its target under a temporary name, which {@link StagedSave#commit()} renames over the
+     * target. A temporary file left by a process that died is deleted by {@link #rebuild()}.
+     */
+    @Override
+    public StagedSave stage(Long id, InputStream in) throws StorageException {
         Path temp = null;
         boolean inputClosed = false;
         try {
@@ -292,38 +305,89 @@ public class FileStorage implements IStorage {
                     forceFile(channel);
                 }
             }
-            // Before the file is replaced: a failure to close the input still leaves the previous version.
+            // Before the file is staged: a failure to close the input still leaves the previous version.
             inputClosed = true;
             in.close();
 
-            Path written = temp;
-            if (trackStatistics) {
-                locks.withLock(id, () -> {
-                    long previousLength = sizeOrMinusOne(file);
-                    AtomicMove.replace(written, file);
-                    if (previousLength < 0) {
-                        updateStatistics(info, 1L, length);
-                    } else {
-                        updateStatistics(info, 0L, length - previousLength);
-                    }
-                    return null;
-                });
-            } else {
-                AtomicMove.replace(written, file);
-            }
+            Staged staged = new Staged(id, info, file, temp, directoriesCreated,
+                    new SaveResult(length, Sha256.hex(hashed.getMessageDigest())));
             temp = null;
-            SaveResult result = new SaveResult(length, Sha256.hex(hashed.getMessageDigest()));
-            if (syncOnSave) {
-                forceDirectories(file.getParent(), directoriesCreated);
-            }
-            return result;
+            return staged;
         } catch (IOException e) {
-            throw new StorageException("Can't save file for id '" + id + '\'', e, id);
+            throw new StorageException("Can't save file for id '" + id + "'", e, id);
         } finally {
             if (!inputClosed) {
                 closeQuietly(in);
             }
             if (temp != null) {
+                deleteQuietly(temp);
+            }
+        }
+    }
+
+    /**
+     * A file written under a temporary name next to its target.
+     */
+    private final class Staged implements StagedSave {
+
+        private final Long id;
+        private final FileStorageInfo info;
+        private final Path file;
+        private final Path temp;
+        private final boolean directoriesCreated;
+        private final SaveResult result;
+        private boolean committed;
+        private boolean discarded;
+
+        Staged(Long id, FileStorageInfo info, Path file, Path temp, boolean directoriesCreated, SaveResult result) {
+            this.id = id;
+            this.info = info;
+            this.file = file;
+            this.temp = temp;
+            this.directoriesCreated = directoriesCreated;
+            this.result = result;
+        }
+
+        @Override
+        public SaveResult getResult() {
+            return result;
+        }
+
+        @Override
+        public void commit() throws StorageException {
+            if (committed || discarded) {
+                throw new IllegalStateException("The file for id '" + id + "' is "
+                        + (committed ? "committed" : "discarded") + " already");
+            }
+            long length = result.getBytesSaved();
+            try {
+                if (trackStatistics) {
+                    locks.withLock(id, () -> {
+                        long previousLength = sizeOrMinusOne(file);
+                        AtomicMove.replace(temp, file);
+                        if (previousLength < 0) {
+                            updateStatistics(info, 1L, length);
+                        } else {
+                            updateStatistics(info, 0L, length - previousLength);
+                        }
+                        return null;
+                    });
+                } else {
+                    AtomicMove.replace(temp, file);
+                }
+            } catch (IOException e) {
+                throw new StorageException("Can't save file for id '" + id + "'", e, id);
+            }
+            committed = true;
+            if (syncOnSave) {
+                forceDirectories(file.getParent(), directoriesCreated);
+            }
+        }
+
+        @Override
+        public void discard() {
+            if (!committed && !discarded) {
+                discarded = true;
                 deleteQuietly(temp);
             }
         }

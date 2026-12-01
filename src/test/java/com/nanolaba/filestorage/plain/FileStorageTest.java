@@ -3,6 +3,7 @@ package com.nanolaba.filestorage.plain;
 import com.nanolaba.filestorage.AbstractStorageTest;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
+import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.TestStreams.BrokenInputStream;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 
 import java.io.ByteArrayInputStream;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.channels.FileChannel;
@@ -146,6 +148,50 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
         IStorageInfo info = storage.getStorageInfo();
         assertEquals(storage.isExists(1L) ? 1L : 0L, info.getFileCount());
         assertEquals(storage.size(1L), info.getTotalSize());
+    }
+
+    @Test
+    void aStagedFileIsCountedWhenItIsCommitted() throws Exception {
+        storage.save(1L, bytes("12345"));
+        StagedSave staged = storage.stage(1L, bytes("12"));
+        StagedSave stagedNew = storage.stage(2L, bytes("123"));
+
+        assertEquals(1L, storage.getStorageInfo().getFileCount());
+        assertEquals(5L, storage.getStorageInfo().getTotalSize());
+
+        staged.commit();
+        stagedNew.commit();
+
+        assertEquals(2L, storage.getStorageInfo().getFileCount());
+        assertEquals(5L, storage.getStorageInfo().getTotalSize());
+    }
+
+    @Test
+    void aDiscardedFileLeavesNoTemporaryFile() throws Exception {
+        storage.save(1234L, bytes("1"));
+
+        storage.stage(1234L, bytes("2")).discard();
+        storage.stage(5678L, bytes("3")).close();
+
+        assertEquals(List.of("123/4.dt"), filesIn(tempDir));
+    }
+
+    /**
+     * Windows refuses to rename over a file that java.io holds open, as an antivirus may.
+     */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aFailedCommitLeavesThePreviousVersionAndCanBeDiscarded() throws Exception {
+        storage.save(1L, bytes("version 1"));
+        StagedSave staged = storage.stage(1L, bytes("version 2"));
+
+        try (FileInputStream held = new FileInputStream(tempDir.resolve("1.dt").toFile())) {
+            assertThrows(StorageException.class, staged::commit);
+        }
+
+        assertEquals("version 1", text(storage.readAsStream(1L)));
+        staged.discard();
+        assertEquals(List.of("1.dt"), filesIn(tempDir));
     }
 
     /**

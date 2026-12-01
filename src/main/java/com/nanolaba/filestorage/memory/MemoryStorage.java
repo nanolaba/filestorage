@@ -3,6 +3,7 @@ package com.nanolaba.filestorage.memory;
 import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
+import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.Sha256;
@@ -43,19 +44,52 @@ public class MemoryStorage implements IStorage {
 
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
-        Objects.requireNonNull(id, "id");
+        try (StagedSave staged = stage(id, in)) {
+            staged.commit();
+            return staged.getResult();
+        }
+    }
+
+    @Override
+    public StagedSave stage(Long id, InputStream in) throws StorageException {
         byte[] value;
         try (in) {
+            Objects.requireNonNull(id, "id");
             value = in.readAllBytes();
         } catch (IOException e) {
             throw new StorageException("Can't save file", e, id);
         }
-        // The size changes in the same atomic step as the map, so concurrent saves of one id can't skew it.
-        data.compute(id, (key, previous) -> {
-            totalSize.addAndGet(value.length - (previous == null ? 0L : previous.length));
-            return value;
-        });
-        return new SaveResult(value.length, Sha256.hex(value));
+        SaveResult result = new SaveResult(value.length, Sha256.hex(value));
+        return new StagedSave() {
+            private boolean committed;
+            private boolean discarded;
+
+            @Override
+            public SaveResult getResult() {
+                return result;
+            }
+
+            @Override
+            public void commit() {
+                if (committed || discarded) {
+                    throw new IllegalStateException("The file for id '" + id + "' is "
+                            + (committed ? "committed" : "discarded") + " already");
+                }
+                // The size changes in the same atomic step as the map, so concurrent saves of one id can't skew it.
+                data.compute(id, (key, previous) -> {
+                    totalSize.addAndGet(value.length - (previous == null ? 0L : previous.length));
+                    return value;
+                });
+                committed = true;
+            }
+
+            @Override
+            public void discard() {
+                if (!committed) {
+                    discarded = true;
+                }
+            }
+        };
     }
 
     @Override

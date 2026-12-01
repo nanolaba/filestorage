@@ -1,6 +1,7 @@
 package com.nanolaba.filestorage.gzip;
 
 import com.nanolaba.filestorage.SaveResult;
+import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.TestStreams.BrokenInputStream;
@@ -89,6 +90,19 @@ public class GzipProxyStorageTest {
 
         filesizeStorage.save(1L, bytes("777"));
         assertEquals(777L, storage.size(1L), "size() must not decompress the file when the size is known");
+    }
+
+    @Test
+    void aStagedFileKeepsItsSizeWhenItIsCommitted() throws Exception {
+        storage.save(1L, bytes("12345"));
+        StagedSave staged = storage.stage(1L, bytes("12"));
+
+        assertEquals(5L, storage.size(1L));
+
+        staged.commit();
+
+        assertEquals("2", text(filesizeStorage.readAsStream(1L)));
+        assertEquals(2L, storage.size(1L));
     }
 
     @Test

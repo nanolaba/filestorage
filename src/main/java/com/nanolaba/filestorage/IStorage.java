@@ -32,6 +32,23 @@ public interface IStorage {
     SaveResult save(Long id, InputStream in) throws StorageException;
 
     /**
+     * Writes the stream as a new version of the file with this id without showing it: until
+     * {@link StagedSave#commit()} the storage gives the previous version. Closes the input like {@link #save}; if it
+     * fails, nothing is staged. A staged file that is neither committed nor discarded, say in a process that dies,
+     * is garbage the storage may clean up later.
+     * <p>
+     * The storages of this library implement it; for others it throws {@link UnsupportedOperationException}.
+     */
+    default StagedSave stage(Long id, InputStream in) throws StorageException {
+        try {
+            in.close();
+        } catch (java.io.IOException ignored) {
+            // Unsupported anyway.
+        }
+        throw new UnsupportedOperationException(getClass().getName() + " can't stage a file");
+    }
+
+    /**
      * Writes the file to the stream; the stream is left open.
      */
     void read(Long id, OutputStream out) throws StorageException;

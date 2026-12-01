@@ -115,6 +115,90 @@ public abstract class AbstractStorageTest<T extends IStorage> {
     }
 
     @Test
+    void aStagedFileIsHiddenUntilItIsCommitted() throws Exception {
+        storage.save(1L, bytes("version 1"));
+
+        StagedSave staged = storage.stage(1L, bytes("version 22"));
+
+        assertEquals("version 1", text(storage.readAsStream(1L)));
+        assertEquals(9L, storage.size(1L));
+        assertEquals(10L, staged.getResult().getBytesSaved());
+
+        staged.commit();
+
+        assertEquals("version 22", text(storage.readAsStream(1L)));
+        assertEquals(10L, storage.size(1L));
+    }
+
+    @Test
+    void aStagedNewFileDoesNotExistUntilItIsCommitted() throws Exception {
+        StagedSave staged = storage.stage(1L, bytes("123"));
+
+        assertFalse(storage.isExists(1L));
+        assertThrows(StorageFileNotFoundException.class, () -> storage.readAsStream(1L));
+
+        staged.commit();
+
+        assertEquals("123", text(storage.readAsStream(1L)));
+    }
+
+    @Test
+    void aDiscardedFileLeavesThePreviousVersion() throws Exception {
+        storage.save(1L, bytes("version 1"));
+        StagedSave staged = storage.stage(1L, bytes("version 2"));
+
+        staged.discard();
+
+        assertEquals("version 1", text(storage.readAsStream(1L)));
+        assertThrows(IllegalStateException.class, staged::commit);
+        assertEquals("version 1", text(storage.readAsStream(1L)));
+    }
+
+    @Test
+    void closingAStagedFileDiscardsItUnlessItIsCommitted() throws Exception {
+        try (StagedSave staged = storage.stage(1L, bytes("discarded"))) {
+            assertEquals(9L, staged.getResult().getBytesSaved());
+        }
+        assertFalse(storage.isExists(1L));
+
+        try (StagedSave staged = storage.stage(1L, bytes("committed"))) {
+            staged.commit();
+        }
+        assertEquals("committed", text(storage.readAsStream(1L)));
+    }
+
+    @Test
+    void aStagedFileIsCommittedOnce() throws Exception {
+        StagedSave staged = storage.stage(1L, bytes("123"));
+        staged.commit();
+
+        assertThrows(IllegalStateException.class, staged::commit);
+    }
+
+    @Test
+    void stagingClosesTheInputAndReportsItsHash() throws Exception {
+        ClosingAwareInputStream in = new ClosingAwareInputStream("123");
+
+        StagedSave staged = storage.stage(1L, in);
+
+        assertTrue(in.closed);
+        assertEquals("a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+                staged.getResult().getSha256());
+        staged.discard();
+    }
+
+    @Test
+    void aFailedStagingLeavesThePreviousVersion() throws Exception {
+        storage.save(1L, bytes("version 1"));
+        TestStreams.BrokenInputStream in = new TestStreams.BrokenInputStream(10_000);
+
+        assertThrows(StorageException.class, () -> storage.stage(1L, in));
+
+        assertTrue(in.isClosed());
+        assertEquals("version 1", text(storage.readAsStream(1L)));
+    }
+
+    @Test
     void sizeOfAMissingFileIsZero() throws Exception {
         assertEquals(0L, storage.size(1L));
     }
