@@ -105,6 +105,11 @@ public class GzipProxyStorage implements IStorage {
             try {
                 GzipCompressingInputStream gzip = new GzipCompressingInputStream(in, compressionLevel, bufferSize);
                 opened = gzip;
+                if (filesizeStorage != null) {
+                    // Gone before the file is replaced: if the process dies before the new size is kept, size()
+                    // finds it from the file instead of returning the size of the previous version.
+                    filesizeStorage.delete(id);
+                }
                 originalStorage.save(id, gzip);
                 if (filesizeStorage != null) {
                     keepSize(id, gzip.getBytesRead());

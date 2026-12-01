@@ -143,6 +143,46 @@ public class GzipProxyStorageTest {
         assertEquals(2L, storage.size(1L));
     }
 
+    /**
+     * The process may die between storing the file and keeping its size: the size of the previous version must not
+     * outlive it.
+     */
+    @Test
+    void aSaveCutOffAfterTheFileIsStoredLeavesNoStaleSize() throws Exception {
+        DyingStorage original = new DyingStorage();
+        storage.setOriginalStorage(original);
+        storage.save(1L, bytes("12345"));
+
+        original.dieAfterSave = true;
+        assertThrows(ProcessDeath.class, () -> storage.save(1L, bytes("12")));
+
+        GzipProxyStorage restarted = new GzipProxyStorage();
+        restarted.setOriginalStorage(original);
+        restarted.setFilesizeStorage(filesizeStorage);
+        assertEquals("12", text(restarted.readAsStream(1L)));
+        assertEquals(2L, restarted.size(1L));
+    }
+
+    private static final class ProcessDeath extends Error {
+    }
+
+    /**
+     * Stores the file and then, when told to, dies like a killed process: no code after the save runs.
+     */
+    private static final class DyingStorage extends MemoryStorage {
+
+        volatile boolean dieAfterSave;
+
+        @Override
+        public SaveResult save(Long id, InputStream in) throws StorageException {
+            SaveResult result = super.save(id, in);
+            if (dieAfterSave) {
+                throw new ProcessDeath();
+            }
+            return result;
+        }
+    }
+
     private static Future<?> inBackground(Callable<?> task) {
         CompletableFuture<Object> future = new CompletableFuture<>();
         Thread thread = new Thread(() -> {
