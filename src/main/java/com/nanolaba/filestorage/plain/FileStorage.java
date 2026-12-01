@@ -4,6 +4,7 @@ import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.util.IdLocks;
 
 import java.io.File;
 import java.io.IOException;
@@ -36,6 +37,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public class FileStorage implements IStorage {
 
+    private static final System.Logger LOG = System.getLogger(FileStorage.class.getName());
+
     private static final String TEMP_SUFFIX = ".tmp";
 
     /**
@@ -43,6 +46,12 @@ public class FileStorage implements IStorage {
      * processes apart; when they meet anyway, the file is created with the next name.
      */
     private static final AtomicLong TEMP_NAMES = new AtomicLong(System.nanoTime());
+
+    /**
+     * Makes "read the old size, replace or delete the file, count the change" one step for an id, so concurrent saves
+     * and deletes of the same file keep the statistics exact.
+     */
+    private final IdLocks locks = new IdLocks();
 
     private int maxSubdirNameLength = 3;
     private int bufferSize = 64 * 1024;
@@ -65,6 +74,9 @@ public class FileStorage implements IStorage {
     }
 
     public void setBufferSize(int bufferSize) {
+        if (bufferSize <= 0) {
+            throw new IllegalArgumentException("The buffer size must be positive: " + bufferSize);
+        }
         this.bufferSize = bufferSize;
     }
 
@@ -107,6 +119,10 @@ public class FileStorage implements IStorage {
         return info;
     }
 
+    /**
+     * Counts the data files anew. Run it when nothing else changes the storage: a file saved or deleted while the
+     * tree is walked may be counted wrong.
+     */
     @Override
     public void rebuild() throws StorageException {
         FileStorageInfo info = info();
@@ -140,12 +156,13 @@ public class FileStorage implements IStorage {
 
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
-        Objects.requireNonNull(id, "id");
-        FileStorageInfo info = info();
-        Path file = path(id);
         Path temp = null;
-        try (in) {
-            long length;
+        boolean inputClosed = false;
+        try {
+            Objects.requireNonNull(id, "id");
+            FileStorageInfo info = info();
+            Path file = path(id);
+
             OutputStream opened = null;
             while (opened == null) {
                 temp = file.resolveSibling(file.getFileName() + "." + Long.toString(TEMP_NAMES.incrementAndGet(), 36)
@@ -159,24 +176,48 @@ public class FileStorage implements IStorage {
                     // Another process has taken the name.
                 }
             }
+            long length;
             try (OutputStream out = opened) {
                 length = copy(in, out);
             }
-            long previousLength = sizeOrMinusOne(file);
-            AtomicMove.replace(temp, file);
+            // Before the file is replaced: a failure to close the input still leaves the previous version.
+            inputClosed = true;
+            in.close();
+
+            Path written = temp;
+            SaveResult result = locks.withLock(id, () -> {
+                long previousLength = sizeOrMinusOne(file);
+                AtomicMove.replace(written, file);
+                if (previousLength < 0) {
+                    updateStatistics(info, 1L, length);
+                } else {
+                    updateStatistics(info, 0L, length - previousLength);
+                }
+                return new SaveResult(length);
+            });
             temp = null;
-            if (previousLength < 0) {
-                info.update(1L, length);
-            } else {
-                info.update(0L, length - previousLength);
-            }
-            return new SaveResult(length);
+            return result;
         } catch (IOException e) {
             throw new StorageException("Can't save file for id '" + id + '\'', e, id);
         } finally {
+            if (!inputClosed) {
+                closeQuietly(in);
+            }
             if (temp != null) {
                 deleteQuietly(temp);
             }
+        }
+    }
+
+    /**
+     * The file is saved or deleted by now, so a failure to write the statistics must not fail the operation: the
+     * counts are right in memory and are written with the next change.
+     */
+    private void updateStatistics(FileStorageInfo info, long fileCountDelta, long totalSizeDelta) {
+        try {
+            info.update(fileCountDelta, totalSizeDelta);
+        } catch (StorageException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "Can't save the statistics of the storage " + rootDirectory, e);
         }
     }
 
@@ -195,6 +236,14 @@ public class FileStorage implements IStorage {
             return Files.size(file);
         } catch (NoSuchFileException e) {
             return -1L;
+        }
+    }
+
+    private static void closeQuietly(InputStream in) {
+        try {
+            in.close();
+        } catch (IOException | RuntimeException ignored) {
+            // The save fails anyway, with its own cause.
         }
     }
 
@@ -233,10 +282,13 @@ public class FileStorage implements IStorage {
         FileStorageInfo info = info();
         Path file = path(id);
         try {
-            long length = sizeOrMinusOne(file);
-            if (length >= 0 && Files.deleteIfExists(file)) {
-                info.update(-1L, -length);
-            }
+            locks.withLock(id, () -> {
+                long length = sizeOrMinusOne(file);
+                if (length >= 0 && Files.deleteIfExists(file)) {
+                    updateStatistics(info, -1L, -length);
+                }
+                return null;
+            });
         } catch (IOException e) {
             throw new StorageException("Can't delete file for id '" + id + '\'', e, id);
         }

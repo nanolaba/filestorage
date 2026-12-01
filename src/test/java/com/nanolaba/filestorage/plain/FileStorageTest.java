@@ -125,6 +125,51 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
     }
 
     @Test
+    void concurrentReplacementsAndDeletesKeepStorageInfoExact() throws Exception {
+        inParallel(3000, i -> {
+            if (i % 5 == 0) {
+                storage.delete(1L);
+            } else {
+                storage.save(1L, bytes("x".repeat((int) (i % 7) * 10)));
+            }
+        });
+
+        IStorageInfo info = storage.getStorageInfo();
+        assertEquals(storage.isExists(1L) ? 1L : 0L, info.getFileCount());
+        assertEquals(storage.size(1L), info.getTotalSize());
+    }
+
+    @Test
+    void saveSucceedsWhenTheStatisticsCantBeWritten() throws Exception {
+        Files.createDirectory(tempDir.resolve("info.properties"));
+
+        storage.save(1L, bytes("123"));
+
+        assertEquals("123", text(storage.readAsStream(1L)));
+        assertEquals(1L, storage.getStorageInfo().getFileCount());
+    }
+
+    @Test
+    void saveFailsBeforeReplacingTheFileWhenTheInputCantBeClosed() throws Exception {
+        storage.save(1L, bytes("version 1"));
+        InputStream unclosable = new ByteArrayInputStream("version 2".getBytes()) {
+            @Override
+            public void close() throws IOException {
+                throw new IOException("close failed");
+            }
+        };
+
+        assertThrows(StorageException.class, () -> storage.save(1L, unclosable));
+
+        assertEquals("version 1", text(storage.readAsStream(1L)));
+    }
+
+    @Test
+    void bufferSizeMustBePositive() {
+        assertThrows(IllegalArgumentException.class, () -> storage.setBufferSize(0));
+    }
+
+    @Test
     void concurrentReplacementsOfAFileLeaveOneCompleteVersion() throws Exception {
         int size = 256 * KB;
 

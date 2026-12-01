@@ -36,7 +36,7 @@ public class MemoryStorage implements IStorage {
 
     @Override
     public void rebuild() throws StorageException {
-        totalSize.set(data.values().stream().mapToLong(value -> value.length).sum());
+        // The counts are exact at all times.
     }
 
     @Override
