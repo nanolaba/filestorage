@@ -36,6 +36,7 @@ public class GzipProxyStorage implements IStorage {
 
     private int bufferSize = 64 * 1024;
     private int compressionLevel = Deflater.DEFAULT_COMPRESSION;
+    private boolean skipIncompressible = true;
     private IStorage originalStorage;
     private IStorage filesizeStorage;
 
@@ -74,6 +75,23 @@ public class GzipProxyStorage implements IStorage {
         this.compressionLevel = compressionLevel;
     }
 
+    public boolean isSkipIncompressible() {
+        return skipIncompressible;
+    }
+
+    /**
+     * Whether a file whose first {@link #setBufferSize buffer} does not compress, such as a JPEG, a ZIP or an
+     * office document, is stored without compressing, which saves the CPU for no loss of space. On by default.
+     * The stored file is a standard gzip either way, read by every version.
+     */
+    public void setSkipIncompressible(boolean skipIncompressible) {
+        this.skipIncompressible = skipIncompressible;
+    }
+
+    private GzipCompressingInputStream compressing(InputStream in) {
+        return new GzipCompressingInputStream(in, compressionLevel, bufferSize, skipIncompressible);
+    }
+
     public IStorage getFilesizeStorage() {
         return filesizeStorage;
     }
@@ -108,7 +126,7 @@ public class GzipProxyStorage implements IStorage {
             InputStream opened = in;
             try {
                 DigestInputStream hashed = Sha256.digesting(in);
-                GzipCompressingInputStream gzip = new GzipCompressingInputStream(hashed, compressionLevel, bufferSize);
+                GzipCompressingInputStream gzip = compressing(hashed);
                 opened = gzip;
                 if (filesizeStorage != null) {
                     // Gone before the file is replaced: if the process dies before the new size is kept, size()
@@ -143,7 +161,7 @@ public class GzipProxyStorage implements IStorage {
         try {
             Objects.requireNonNull(id, "id");
             hashed = Sha256.digesting(in);
-            gzip = new GzipCompressingInputStream(hashed, compressionLevel, bufferSize);
+            gzip = compressing(hashed);
             opened = gzip;
             original = originalStorage.stage(id, gzip);
         } catch (StorageException e) {

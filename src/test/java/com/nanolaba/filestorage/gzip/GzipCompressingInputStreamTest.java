@@ -16,6 +16,7 @@ import java.util.zip.GZIPInputStream;
 import static com.nanolaba.filestorage.TestStreams.KB;
 import static com.nanolaba.filestorage.TestStreams.MB;
 import static com.nanolaba.filestorage.TestStreams.compressibleText;
+import static com.nanolaba.filestorage.TestStreams.startsIncompressible;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -81,6 +82,72 @@ public class GzipCompressingInputStreamTest {
 
         assertTrue(stored > input.length, "stored: " + stored);
         assertTrue(best < fast, "best " + best + ", fast " + fast);
+    }
+
+    /**
+     * Deflating a JPEG or a ZIP costs CPU for nothing: when the first buffer doesn't compress, the rest is stored.
+     * Text after a random start shows which way it went.
+     */
+    @Test
+    void anInputThatStartsIncompressibleIsStored() throws Exception {
+        byte[] input = startsIncompressible(8 * KB, MB);
+
+        byte[] gzip = readAll(skipping(input), 64 * KB);
+
+        assertTrue(gzip.length > input.length, "compressed to " + gzip.length);
+        assertArrayEquals(input, gunzip(gzip));
+    }
+
+    @Test
+    void anInputThatStartsCompressibleIsCompressed() throws Exception {
+        byte[] input = compressibleText(MB, 5);
+
+        byte[] gzip = readAll(skipping(input), 64 * KB);
+
+        assertTrue(gzip.length < input.length / 2, "compressed to " + gzip.length);
+        assertArrayEquals(input, gunzip(gzip));
+    }
+
+    @Test
+    void withoutSkippingEverythingIsCompressed() throws Exception {
+        byte[] input = startsIncompressible(8 * KB, MB);
+
+        byte[] gzip = readAll(compressing(input, Deflater.DEFAULT_COMPRESSION), 64 * KB);
+
+        assertTrue(gzip.length < input.length / 2, "compressed to " + gzip.length);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 100, 8 * KB - 1, 8 * KB, 8 * KB + 1})
+    void shortInputsSurviveSkipping(int size) throws Exception {
+        byte[] input = new PseudoRandomInputStream(size, size).readAllBytes();
+
+        assertArrayEquals(input, gunzip(readAll(skipping(input), 64 * KB)));
+    }
+
+    /**
+     * A source that gives a few bytes at a time, as a network stream does: the first buffer is still filled.
+     */
+    @Test
+    void theFirstBufferOfASlowSourceIsSampledWhole() throws Exception {
+        byte[] input = startsIncompressible(8 * KB, MB);
+        InputStream trickle = new ByteArrayInputStream(input) {
+            @Override
+            public synchronized int read(byte[] b, int off, int len) {
+                return super.read(b, off, Math.min(len, 100));
+            }
+        };
+
+        byte[] gzip = readAll(new GzipCompressingInputStream(trickle, Deflater.DEFAULT_COMPRESSION, 8 * KB, true),
+                64 * KB);
+
+        assertTrue(gzip.length > input.length, "compressed to " + gzip.length);
+        assertArrayEquals(input, gunzip(gzip));
+    }
+
+    private static GzipCompressingInputStream skipping(byte[] input) {
+        return new GzipCompressingInputStream(new ByteArrayInputStream(input), Deflater.DEFAULT_COMPRESSION, 8 * KB,
+                true);
     }
 
     @Test

@@ -15,6 +15,7 @@ import java.util.stream.Stream;
 import java.util.zip.Deflater;
 
 import static com.nanolaba.filestorage.TestStreams.compressibleText;
+import static com.nanolaba.filestorage.TestStreams.startsIncompressible;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -65,6 +66,18 @@ public class PlainToGzipConverterTest {
         converter.startConvertion();
 
         assertTrue(Files.size(root.resolve("1.gz")) > text.length);
+    }
+
+    @Test
+    void anAlreadyCompressedFileIsStoredWithoutCompressing() throws Exception {
+        byte[] input = startsIncompressible(64 * 1024, 1024 * 1024);
+        fileStorage("dt").save(1L, new ByteArrayInputStream(input));
+
+        PlainToGzipConverter converter = new PlainToGzipConverter();
+        converter.setRootFolder(root.toString());
+        converter.startConvertion();
+
+        assertTrue(Files.size(root.resolve("1.gz")) > input.length);
     }
 
     @Test

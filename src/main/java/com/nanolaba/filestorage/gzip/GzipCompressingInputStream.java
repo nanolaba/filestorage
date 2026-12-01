@@ -22,7 +22,18 @@ public final class GzipCompressingInputStream extends InputStream {
      */
     private static final byte[] HEADER = {0x1f, (byte) 0x8b, Deflater.DEFLATED, 0, 0, 0, 0, 0, 0, (byte) 0xff};
 
+    /**
+     * A sample shorter than this tells too little; such a file is small enough to compress anyway.
+     */
+    private static final int MIN_SAMPLE = 4 * 1024;
+
+    /**
+     * A first buffer that compresses by less is taken for an already compressed file.
+     */
+    private static final int MIN_SAVING_PERCENT = 3;
+
     private final InputStream source;
+    private final int compressionLevel;
     private final Deflater deflater;
     private final CRC32 crc = new CRC32();
     private final byte[] input;
@@ -33,6 +44,7 @@ public final class GzipCompressingInputStream extends InputStream {
     private int headerPosition;
     private int trailerPosition = -1;
     private boolean sourceFinished;
+    private boolean sampled;
     private boolean closed;
 
     /**
@@ -41,12 +53,25 @@ public final class GzipCompressingInputStream extends InputStream {
      * @param bufferSize       how many bytes of the source are read at once
      */
     public GzipCompressingInputStream(InputStream source, int compressionLevel, int bufferSize) {
+        this(source, compressionLevel, bufferSize, false);
+    }
+
+    /**
+     * @param skipIncompressible whether to store the source without compressing it when its first buffer does not
+     *                           compress by at least {@value #MIN_SAVING_PERCENT}%, as a JPEG, a ZIP or an office
+     *                           document: deflating them costs CPU for nothing. The first buffer is then read whole
+     *                           before anything is given. The result is a standard gzip either way.
+     */
+    public GzipCompressingInputStream(InputStream source, int compressionLevel, int bufferSize,
+                                      boolean skipIncompressible) {
         if (bufferSize <= 0) {
             throw new IllegalArgumentException("The buffer size must be positive: " + bufferSize);
         }
         this.source = Objects.requireNonNull(source, "source");
+        this.compressionLevel = compressionLevel;
         this.deflater = new Deflater(compressionLevel, true);
         this.input = new byte[bufferSize];
+        this.sampled = !skipIncompressible || compressionLevel == Deflater.NO_COMPRESSION;
     }
 
     /**
@@ -103,7 +128,23 @@ public final class GzipCompressingInputStream extends InputStream {
     }
 
     private void fill() throws IOException {
-        int count = source.read(input, 0, input.length);
+        int count;
+        if (sampled) {
+            count = source.read(input, 0, input.length);
+        } else {
+            sampled = true;
+            // Not readNBytes(): ByteArrayInputStream and others override it with a single read.
+            count = 0;
+            for (int n; count < input.length && (n = source.read(input, count, input.length - count)) >= 0; ) {
+                count += n;
+            }
+            if (count == 0) {
+                count = -1;
+            } else if (count >= MIN_SAMPLE && incompressible(input, count)) {
+                // Before the deflater has seen any input, so the whole stream is stored.
+                deflater.setLevel(Deflater.NO_COMPRESSION);
+            }
+        }
         if (count < 0) {
             sourceFinished = true;
             deflater.finish();
@@ -111,6 +152,27 @@ public final class GzipCompressingInputStream extends InputStream {
             crc.update(input, 0, count);
             bytesRead += count;
             deflater.setInput(input, 0, count);
+        }
+    }
+
+    /**
+     * Whether the sample compresses by less than {@value #MIN_SAVING_PERCENT}%: deflates it into a buffer that
+     * size and sees whether it fits.
+     */
+    private boolean incompressible(byte[] sample, int length) {
+        Deflater trial = new Deflater(compressionLevel, true);
+        try {
+            trial.setInput(sample, 0, length);
+            trial.finish();
+            int limit = (int) ((long) length * (100 - MIN_SAVING_PERCENT) / 100);
+            byte[] output = new byte[limit];
+            int n = 0;
+            while (!trial.finished() && n < limit) {
+                n += trial.deflate(output, n, limit - n);
+            }
+            return !trial.finished();
+        } finally {
+            trial.end();
         }
     }
 

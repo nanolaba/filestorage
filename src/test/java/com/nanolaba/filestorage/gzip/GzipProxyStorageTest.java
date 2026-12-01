@@ -25,6 +25,8 @@ import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 
 import static com.nanolaba.filestorage.TestStreams.KB;
+import static com.nanolaba.filestorage.TestStreams.MB;
+import static com.nanolaba.filestorage.TestStreams.startsIncompressible;
 import static com.nanolaba.filestorage.TestStreams.bytes;
 import static com.nanolaba.filestorage.TestStreams.compressibleText;
 import static com.nanolaba.filestorage.TestStreams.text;
@@ -79,6 +81,30 @@ public class GzipProxyStorageTest {
         storage.save(1L, new ByteArrayInputStream(input));
 
         assertTrue(originalStorage.size(1L) > input.length);
+    }
+
+    @Test
+    void anAlreadyCompressedFileIsStoredWithoutCompressing() throws Exception {
+        byte[] input = startsIncompressible(64 * KB, MB);
+
+        storage.save(1L, new ByteArrayInputStream(input));
+        storage.stage(2L, new ByteArrayInputStream(input)).commit();
+
+        assertTrue(originalStorage.size(1L) > input.length, "compressed to " + originalStorage.size(1L));
+        assertTrue(originalStorage.size(2L) > input.length, "compressed to " + originalStorage.size(2L));
+        try (InputStream in = storage.readAsStream(1L)) {
+            assertArrayEquals(input, in.readAllBytes());
+        }
+    }
+
+    @Test
+    void skippingIncompressibleFilesCanBeTurnedOff() throws Exception {
+        byte[] input = startsIncompressible(64 * KB, MB);
+
+        storage.setSkipIncompressible(false);
+        storage.save(1L, new ByteArrayInputStream(input));
+
+        assertTrue(originalStorage.size(1L) < input.length / 2, "compressed to " + originalStorage.size(1L));
     }
 
     @Test

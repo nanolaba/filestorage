@@ -40,6 +40,17 @@ public final class TestStreams {
     }
 
     /**
+     * Random bytes, as a JPEG or a ZIP begins, followed by text: compressing it whole shrinks it, storing it whole
+     * does not, which shows which way a compressor went.
+     */
+    public static byte[] startsIncompressible(int randomSize, int textSize) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(new PseudoRandomInputStream(randomSize, 11).readAllBytes());
+        out.write(compressibleText(textSize, 12));
+        return out.toByteArray();
+    }
+
+    /**
      * Compares two streams chunk by chunk, so files larger than memory can be checked.
      */
     public static void assertSameContent(InputStream expected, InputStream actual) throws IOException {

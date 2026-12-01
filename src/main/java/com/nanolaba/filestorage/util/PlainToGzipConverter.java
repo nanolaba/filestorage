@@ -27,6 +27,7 @@ public class PlainToGzipConverter {
 
     private int bufferSize = 64 * 1024;
     private int compressionLevel = Deflater.DEFAULT_COMPRESSION;
+    private boolean skipIncompressible = true;
 
     private String rootFolder;
     private String sourceFileExtention = "dt";
@@ -67,6 +68,17 @@ public class PlainToGzipConverter {
         this.compressionLevel = compressionLevel;
     }
 
+    public boolean isSkipIncompressible() {
+        return skipIncompressible;
+    }
+
+    /**
+     * See {@link com.nanolaba.filestorage.gzip.GzipProxyStorage#setSkipIncompressible(boolean)}.
+     */
+    public void setSkipIncompressible(boolean skipIncompressible) {
+        this.skipIncompressible = skipIncompressible;
+    }
+
     public void startConvertion() throws IOException {
         convertFolder(new File(rootFolder));
         changeLayout(Paths.get(rootFolder));
@@ -102,7 +114,8 @@ public class PlainToGzipConverter {
         Path temp = target.resolveSibling(target.getFileName() + ".tmp");
         try {
             try (InputStream source = Files.newInputStream(file.toPath());
-                 InputStream in = new GzipCompressingInputStream(source, compressionLevel, bufferSize);
+                 InputStream in = new GzipCompressingInputStream(source, compressionLevel, bufferSize,
+                         skipIncompressible);
                  FileOutputStream out = new FileOutputStream(temp.toFile())) {
                 in.transferTo(out);
                 // On the disk before the original is deleted: after a power loss the original may be the only copy.
