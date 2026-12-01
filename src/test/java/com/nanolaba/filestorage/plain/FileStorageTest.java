@@ -148,6 +148,33 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
         assertEquals(storage.size(1L), info.getTotalSize());
     }
 
+    /**
+     * Without statistics a save writes only the file, not info.properties as well.
+     */
+    @Test
+    void withoutStatisticsTheCountsChangeOnlyOnRebuild() throws Exception {
+        Path root = tempDir.resolve("untracked");
+        FileStorage storage = new FileStorage();
+        storage.setRootDirectory(root.toString());
+        storage.setTrackStatistics(false);
+        storage.init();
+
+        storage.save(1L, bytes("12345"));
+        storage.save(2L, bytes("123"));
+        storage.save(2L, bytes("1"));
+        storage.delete(1L);
+
+        assertEquals(0L, storage.getStorageInfo().getFileCount());
+        assertFalse(Files.exists(root.resolve("info.properties")), "the statistics were written");
+        assertEquals("1", text(storage.readAsStream(2L)));
+        assertFalse(storage.isExists(1L));
+
+        storage.rebuild();
+
+        assertEquals(1L, storage.getStorageInfo().getFileCount());
+        assertEquals(1L, storage.getStorageInfo().getTotalSize());
+    }
+
     @Test
     void saveSucceedsWhenTheStatisticsCantBeWritten() throws Exception {
         Files.createDirectory(tempDir.resolve("info.properties"));

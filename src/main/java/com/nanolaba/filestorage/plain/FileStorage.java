@@ -75,6 +75,7 @@ public class FileStorage implements IStorage {
     private int bufferSize = 64 * 1024;
     private boolean syncOnSave = true;
     private boolean createRootDirectory = true;
+    private boolean trackStatistics = true;
     private Duration temporaryFileMaxAge = Duration.ofDays(1);
     private volatile boolean directorySyncFailed;
     private volatile FileStorageInfo storageInfo;
@@ -293,17 +294,22 @@ public class FileStorage implements IStorage {
             in.close();
 
             Path written = temp;
-            SaveResult result = locks.withLock(id, () -> {
-                long previousLength = sizeOrMinusOne(file);
+            if (trackStatistics) {
+                locks.withLock(id, () -> {
+                    long previousLength = sizeOrMinusOne(file);
+                    AtomicMove.replace(written, file);
+                    if (previousLength < 0) {
+                        updateStatistics(info, 1L, length);
+                    } else {
+                        updateStatistics(info, 0L, length - previousLength);
+                    }
+                    return null;
+                });
+            } else {
                 AtomicMove.replace(written, file);
-                if (previousLength < 0) {
-                    updateStatistics(info, 1L, length);
-                } else {
-                    updateStatistics(info, 0L, length - previousLength);
-                }
-                return new SaveResult(length);
-            });
+            }
             temp = null;
+            SaveResult result = new SaveResult(length);
             if (syncOnSave) {
                 forceDirectories(file.getParent(), directoriesCreated);
             }
@@ -393,6 +399,10 @@ public class FileStorage implements IStorage {
         FileStorageInfo info = info();
         Path file = path(id);
         try {
+            if (!trackStatistics) {
+                Files.deleteIfExists(file);
+                return;
+            }
             locks.withLock(id, () -> {
                 long length = sizeOrMinusOne(file);
                 if (length >= 0 && Files.deleteIfExists(file)) {
@@ -428,6 +438,20 @@ public class FileStorage implements IStorage {
 
     private Path path(Long id) {
         return getFileForId(rootDirectory, id).toPath();
+    }
+
+    public boolean isTrackStatistics() {
+        return trackStatistics;
+    }
+
+    /**
+     * Whether every save and delete counts the change and writes the counts to {@code info.properties}. On by
+     * default. Off, a save writes only the file and takes no lock, and {@link #getStorageInfo()} gives the counts
+     * of the last {@link #rebuild()}. The counts are statistics in any case: two processes writing to one storage
+     * overwrite each other's, and a killed process loses its last changes.
+     */
+    public void setTrackStatistics(boolean trackStatistics) {
+        this.trackStatistics = trackStatistics;
     }
 
     public Duration getTemporaryFileMaxAge() {
