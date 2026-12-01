@@ -4,6 +4,7 @@ import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.IdLocks;
 
 import java.io.File;
@@ -286,7 +287,7 @@ public class FileStorage implements IStorage {
         try {
             return Files.newInputStream(path(id));
         } catch (NoSuchFileException e) {
-            throw new StorageException("The file for id '" + id + "' does not exist", id);
+            throw new StorageFileNotFoundException(id);
         } catch (IOException e) {
             throw new StorageException("Can't read file for id '" + id + '\'', e, id);
         }

@@ -4,6 +4,7 @@ import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.StorageFileNotFoundException;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -73,7 +74,7 @@ public class MemoryStorage implements IStorage {
     private byte[] get(Long id) throws StorageException {
         byte[] value = data.get(Objects.requireNonNull(id, "id"));
         if (value == null) {
-            throw new StorageException("The file for id '" + id + "' does not exist", id);
+            throw new StorageFileNotFoundException(id);
         }
         return value;
     }

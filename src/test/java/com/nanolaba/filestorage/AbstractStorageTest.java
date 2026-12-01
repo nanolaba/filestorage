@@ -110,10 +110,10 @@ public abstract class AbstractStorageTest<T extends IStorage> {
 
     @Test
     void readingAMissingFileFails() {
-        StorageException e = assertThrows(StorageException.class, () -> storage.readAsStream(7L));
+        StorageException e = assertThrows(StorageFileNotFoundException.class, () -> storage.readAsStream(7L));
         assertEquals(7L, e.getFileId());
 
-        e = assertThrows(StorageException.class, () -> storage.read(7L, new ByteArrayOutputStream()));
+        e = assertThrows(StorageFileNotFoundException.class, () -> storage.read(7L, new ByteArrayOutputStream()));
         assertEquals(7L, e.getFileId());
     }
 

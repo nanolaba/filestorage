@@ -4,8 +4,11 @@ import com.nanolaba.filestorage.AbstractStorageTest;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.TestStreams.BrokenInputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -165,6 +168,19 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
         assertThrows(StorageException.class, () -> storage.save(1L, unclosable));
 
         assertEquals("version 1", text(storage.readAsStream(1L)));
+    }
+
+    /**
+     * Windows refuses to open a directory as a file: a failure to read, not a missing file.
+     */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aFileThatCantBeOpenedIsNotReportedMissing() throws Exception {
+        Files.createDirectory(tempDir.resolve("7.dt"));
+
+        StorageException e = assertThrows(StorageException.class, () -> storage.readAsStream(7L));
+
+        assertFalse(e instanceof StorageFileNotFoundException, "the file exists: " + e);
     }
 
     @Test

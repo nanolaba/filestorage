@@ -11,7 +11,8 @@ import java.io.OutputStream;
  *     <li>The id must not be {@code null}: a {@code null} id throws {@link NullPointerException}.</li>
  *     <li>{@link #save} replaces the file with the same id and closes the input stream, whether it succeeds or not.
  *     If it fails, the previous version of the file stays as it was.</li>
- *     <li>{@link #read} and {@link #readAsStream} of a missing file throw {@link StorageException}.</li>
+ *     <li>{@link #read} and {@link #readAsStream} of a missing file throw {@link StorageFileNotFoundException};
+ *     other failures throw a plain {@link StorageException}.</li>
  *     <li>{@link #delete} of a missing file does nothing; {@link #size} of a missing file is {@code 0}.</li>
  *     <li>The methods may be called from several threads at once.</li>
  * </ul>

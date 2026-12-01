@@ -2,6 +2,7 @@ package com.nanolaba.filestorage.gzip;
 
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.TestStreams.BrokenInputStream;
 import com.nanolaba.filestorage.memory.MemoryStorage;
 import com.nanolaba.filestorage.plain.FileStorage;
@@ -270,5 +271,42 @@ public class GzipProxyStorageTest {
         StorageException e = assertThrows(StorageException.class, () -> storage.readAsStream(1L));
 
         assertEquals(1L, e.getFileId());
+        assertFalse(e instanceof StorageFileNotFoundException, "the file exists: " + e);
+    }
+
+    /**
+     * size() of a missing file is 0, also when the file goes away while size() looks for it.
+     */
+    @Test
+    void theSizeOfAFileDeletedMeanwhileIsZero() throws Exception {
+        MemoryStorage vanishing = new MemoryStorage() {
+            @Override
+            public boolean isExists(Long id) {
+                return true;
+            }
+        };
+        storage.setOriginalStorage(vanishing);
+
+        assertEquals(0L, storage.size(1L));
+
+        storage.setFilesizeStorage(null);
+        assertEquals(0L, storage.size(1L));
+    }
+
+    /**
+     * A save deletes the kept size before it replaces the file: a size() that finds the size gone meanwhile finds
+     * it from the file, which exists.
+     */
+    @Test
+    void aSizeDeletedMeanwhileIsFoundFromTheFile() throws Exception {
+        storage.save(1L, bytes("12345"));
+        storage.setFilesizeStorage(new MemoryStorage() {
+            @Override
+            public boolean isExists(Long id) {
+                return true;
+            }
+        });
+
+        assertEquals(5L, storage.size(1L));
     }
 }

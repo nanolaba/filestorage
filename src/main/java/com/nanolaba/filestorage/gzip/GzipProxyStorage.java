@@ -4,6 +4,7 @@ import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.IdLocks;
 
 import java.io.ByteArrayInputStream;
@@ -162,6 +163,15 @@ public class GzipProxyStorage implements IStorage {
 
     @Override
     public long size(Long id) throws StorageException {
+        try {
+            return sizeOfExisting(id);
+        } catch (StorageFileNotFoundException e) {
+            // Deleted while its size was found.
+            return 0L;
+        }
+    }
+
+    private long sizeOfExisting(Long id) throws StorageException {
         if (!originalStorage.isExists(id)) {
             return 0L;
         }
@@ -197,6 +207,9 @@ public class GzipProxyStorage implements IStorage {
         }
         try (InputStream in = filesizeStorage.readAsStream(id)) {
             return Long.parseLong(new String(in.readAllBytes(), StandardCharsets.US_ASCII).trim());
+        } catch (StorageFileNotFoundException e) {
+            // Deleted by a save running meanwhile, which keeps the new size under the lock.
+            return null;
         } catch (NumberFormatException e) {
             return null;
         } catch (IOException e) {
