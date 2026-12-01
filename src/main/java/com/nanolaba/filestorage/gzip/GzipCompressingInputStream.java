@@ -1,0 +1,143 @@
+package com.nanolaba.filestorage.gzip;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Objects;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
+
+/**
+ * Reads a source and gives its gzip: the bytes read from this stream form a gzip file (RFC 1952) of the source.
+ * <p>
+ * It compresses on the thread that reads it, a buffer at a time, so a storage can save a compressed copy of a stream
+ * of any length without a second thread and without holding the file in memory. A failure of the source is thrown
+ * to the reader, so the storage never sees the end of a truncated stream as the end of the file.
+ * <p>
+ * Closing this stream closes the source.
+ */
+public final class GzipCompressingInputStream extends InputStream {
+
+    /**
+     * ID1, ID2, the deflate method, no flags, no modification time, no extra flags, an unknown operating system.
+     */
+    private static final byte[] HEADER = {0x1f, (byte) 0x8b, Deflater.DEFLATED, 0, 0, 0, 0, 0, 0, (byte) 0xff};
+
+    private final InputStream source;
+    private final Deflater deflater;
+    private final CRC32 crc = new CRC32();
+    private final byte[] input;
+    private final byte[] trailer = new byte[8];
+    private final byte[] singleByte = new byte[1];
+
+    private long bytesRead;
+    private int headerPosition;
+    private int trailerPosition = -1;
+    private boolean sourceFinished;
+    private boolean closed;
+
+    /**
+     * @param compressionLevel from {@link Deflater#NO_COMPRESSION} to {@link Deflater#BEST_COMPRESSION}, or
+     *                         {@link Deflater#DEFAULT_COMPRESSION}
+     * @param bufferSize       how many bytes of the source are read at once
+     */
+    public GzipCompressingInputStream(InputStream source, int compressionLevel, int bufferSize) {
+        if (bufferSize <= 0) {
+            throw new IllegalArgumentException("The buffer size must be positive: " + bufferSize);
+        }
+        this.source = Objects.requireNonNull(source, "source");
+        this.deflater = new Deflater(compressionLevel, true);
+        this.input = new byte[bufferSize];
+    }
+
+    /**
+     * How many bytes have been read from the source: the size of the uncompressed file once this stream ends.
+     */
+    public long getBytesRead() {
+        return bytesRead;
+    }
+
+    @Override
+    public int read() throws IOException {
+        return read(singleByte, 0, 1) == -1 ? -1 : singleByte[0] & 0xFF;
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+        Objects.checkFromIndexSize(off, len, b.length);
+        if (closed) {
+            throw new IOException("Stream closed");
+        }
+        if (len == 0) {
+            return 0;
+        }
+
+        int n = 0;
+        if (headerPosition < HEADER.length) {
+            int count = Math.min(len, HEADER.length - headerPosition);
+            System.arraycopy(HEADER, headerPosition, b, off, count);
+            headerPosition += count;
+            n += count;
+        }
+
+        while (n < len && trailerPosition < 0) {
+            n += deflater.deflate(b, off + n, len - n);
+            if (deflater.finished()) {
+                startTrailer();
+            } else if (n < len && deflater.needsInput() && !sourceFinished) {
+                if (n > 0) {
+                    // Give what is compressed before waiting for the source.
+                    return n;
+                }
+                fill();
+            }
+        }
+
+        if (trailerPosition >= 0 && trailerPosition < trailer.length && n < len) {
+            int count = Math.min(len - n, trailer.length - trailerPosition);
+            System.arraycopy(trailer, trailerPosition, b, off + n, count);
+            trailerPosition += count;
+            n += count;
+        }
+
+        return n == 0 ? -1 : n;
+    }
+
+    private void fill() throws IOException {
+        int count = source.read(input, 0, input.length);
+        if (count < 0) {
+            sourceFinished = true;
+            deflater.finish();
+        } else if (count > 0) {
+            crc.update(input, 0, count);
+            bytesRead += count;
+            deflater.setInput(input, 0, count);
+        }
+    }
+
+    /**
+     * The CRC-32 and the size modulo 2^32 of the uncompressed data, little-endian.
+     */
+    private void startTrailer() {
+        writeInt(trailer, 0, crc.getValue());
+        writeInt(trailer, 4, bytesRead);
+        trailerPosition = 0;
+        // The native memory of the deflater is not needed any more: free it now, not at close().
+        deflater.end();
+    }
+
+    private static void writeInt(byte[] b, int offset, long value) {
+        b[offset] = (byte) value;
+        b[offset + 1] = (byte) (value >> 8);
+        b[offset + 2] = (byte) (value >> 16);
+        b[offset + 3] = (byte) (value >> 24);
+    }
+
+    @Override
+    public void close() throws IOException {
+        if (!closed) {
+            closed = true;
+            deflater.end();
+            source.close();
+        }
+    }
+}

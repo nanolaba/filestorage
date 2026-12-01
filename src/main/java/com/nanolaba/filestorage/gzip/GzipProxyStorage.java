@@ -4,23 +4,34 @@ import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
-import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
-import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
-import org.apache.commons.compress.compressors.gzip.GzipParameters;
-import org.apache.commons.io.IOUtils;
+import com.nanolaba.filestorage.util.IdLocks;
 
-import java.io.*;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.Objects;
 import java.util.zip.Deflater;
 import java.util.zip.GZIPInputStream;
 
+/**
+ * Keeps the files gzip-compressed in another storage, the {@link #setOriginalStorage original storage}.
+ * <p>
+ * {@link #size} is the size of the uncompressed file. Finding it means decompressing the whole file, so it can be
+ * kept in the optional {@link #setFilesizeStorage filesize storage}: one small file per id with the size as decimal
+ * text. {@link #getStorageInfo()} is the one of the original storage, so its total size is the compressed one.
+ */
 public class GzipProxyStorage implements IStorage {
 
-    private int bufferSize = 1024 * 8;
-    private int compressionLevel = Deflater.BEST_COMPRESSION;
+    /**
+     * Saving a file and keeping its size are one step for an id, so a kept size is always the size of the stored
+     * version.
+     */
+    private final IdLocks locks = new IdLocks();
+
+    private int bufferSize = 64 * 1024;
+    private int compressionLevel = Deflater.DEFAULT_COMPRESSION;
     private IStorage originalStorage;
     private IStorage filesizeStorage;
 
@@ -37,6 +48,9 @@ public class GzipProxyStorage implements IStorage {
     }
 
     public void setBufferSize(int bufferSize) {
+        if (bufferSize <= 0) {
+            throw new IllegalArgumentException("The buffer size must be positive: " + bufferSize);
+        }
         this.bufferSize = bufferSize;
     }
 
@@ -44,7 +58,15 @@ public class GzipProxyStorage implements IStorage {
         return compressionLevel;
     }
 
+    /**
+     * From {@link Deflater#BEST_SPEED} (1) to {@link Deflater#BEST_COMPRESSION} (9); the default is
+     * {@link Deflater#DEFAULT_COMPRESSION}, which is 6. Level 9 compresses text about 3 times slower than level 6
+     * for files 5% smaller. Files saved with any level are read the same way.
+     */
     public void setCompressionLevel(int compressionLevel) {
+        if (compressionLevel < Deflater.DEFAULT_COMPRESSION || compressionLevel > Deflater.BEST_COMPRESSION) {
+            throw new IllegalArgumentException("The compression level must be from -1 to 9: " + compressionLevel);
+        }
         this.compressionLevel = compressionLevel;
     }
 
@@ -57,7 +79,9 @@ public class GzipProxyStorage implements IStorage {
     }
 
     public void init() {
-
+        if (originalStorage == null) {
+            throw new IllegalStateException("The original storage is not set");
+        }
     }
 
     @Override
@@ -65,119 +89,43 @@ public class GzipProxyStorage implements IStorage {
         originalStorage.rebuild();
     }
 
+    /**
+     * Compresses the stream into the original storage as it is read, on the calling thread.
+     */
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
-        java.util.Objects.requireNonNull(id, "id");
         try {
-
-            CountDownLatch latch = new CountDownLatch(2);
-
-            final PipedOutputStream output = new PipedOutputStream();
-            final PipedInputStream input = new PipedInputStream(output);
-            AtomicLong totalRead = new AtomicLong();
-            // A thread cannot throw to the caller: its failure is kept and fails save() below.
-            AtomicReference<Throwable> compressFailure = new AtomicReference<>();
-            AtomicReference<Throwable> saveFailure = new AtomicReference<>();
-
-            Thread thread1 = new Thread(() -> {
-                try (GzipCompressorOutputStream gout = new GzipCompressorOutputStream(output, getGzipParameters())) {
-
-                    int i;
-                    byte[] buff = new byte[bufferSize];
-                    while ((i = in.read(buff)) != -1) {
-                        gout.write(buff, 0, i);
-                        if (i > 0) {
-                            totalRead.addAndGet(i);
-                        }
-                    }
-                    in.close();
-                } catch (Throwable e) {
-                    compressFailure.set(e);
-                } finally {
-                    try {
-                        output.close();
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    }
-
-                    latch.countDown();
+            Objects.requireNonNull(id, "id");
+        } catch (RuntimeException e) {
+            closeQuietly(in, e);
+            throw e;
+        }
+        return locks.withLock(id, () -> {
+            InputStream opened = in;
+            try {
+                GzipCompressingInputStream gzip = new GzipCompressingInputStream(in, compressionLevel, bufferSize);
+                opened = gzip;
+                originalStorage.save(id, gzip);
+                if (filesizeStorage != null) {
+                    keepSize(id, gzip.getBytesRead());
                 }
-            });
-
-
-            Thread thread2 = new Thread(() -> {
-                try {
-                    originalStorage.save(id, input);
-                } catch (Throwable e) {
-                    saveFailure.set(e);
-                } finally {
-                    try {
-                        input.close();
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    }
-                    latch.countDown();
-                }
-            });
-
-            thread1.start();
-            thread2.start();
-
-            latch.await();
-
-            if (saveFailure.get() != null || compressFailure.get() != null) {
-                throw saveFailed(id, saveFailure.get(), compressFailure.get());
+                return new SaveResult(gzip.getBytesRead());
+            } catch (StorageException e) {
+                closeQuietly(opened, e);
+                throw new StorageException("Can't save file", e, id);
+            } catch (RuntimeException e) {
+                closeQuietly(opened, e);
+                throw e;
             }
-
-            if (filesizeStorage != null) {
-                // The original (uncompressed) size, as size() promises: the storage holds the compressed bytes.
-                saveFilesize(id, totalRead.get());
-            }
-            return new SaveResult(totalRead.get());
-
-        } catch (IOException | InterruptedException e) {
-            throw new StorageException("Can't save file", e, id);
-        }
-    }
-
-    /**
-     * When the storage fails, the compressing thread fails too, on the pipe nobody reads any more:
-     * the storage failure is the cause then. When only the input fails, the storage has saved a
-     * complete gzip of the truncated data: it is deleted, a truncated file is worse than none.
-     */
-    private StorageException saveFailed(Long id, Throwable saveFailure, Throwable compressFailure) {
-        StorageException e = new StorageException("Can't save file",
-                saveFailure != null ? saveFailure : compressFailure, id);
-        if (saveFailure != null && compressFailure != null) {
-            e.addSuppressed(compressFailure);
-        }
-        try {
-            if (saveFailure == null) {
-                originalStorage.delete(id);
-            }
-            // A size saved earlier for this id does not describe what is stored now.
-            if (filesizeStorage != null) {
-                filesizeStorage.delete(id);
-            }
-        } catch (StorageException | RuntimeException cleanupFailure) {
-            e.addSuppressed(cleanupFailure);
-        }
-        return e;
-    }
-
-    private GzipParameters getGzipParameters() {
-        GzipParameters parameters = new GzipParameters();
-        parameters.setCompressionLevel(compressionLevel);
-        return parameters;
+        });
     }
 
     @Override
     public void read(Long id, OutputStream out) throws StorageException {
         try (InputStream in = readAsStream(id)) {
-            int i;
-            byte[] buff = new byte[bufferSize];
-            while ((i = in.read(buff)) != -1) {
-                out.write(buff, 0, i);
+            byte[] buffer = new byte[bufferSize];
+            for (int n; (n = in.read(buffer)) != -1; ) {
+                out.write(buffer, 0, n);
             }
         } catch (IOException e) {
             throw new StorageException("Can't read file", e, id);
@@ -186,20 +134,25 @@ public class GzipProxyStorage implements IStorage {
 
     @Override
     public InputStream readAsStream(Long id) throws StorageException {
+        InputStream stored = originalStorage.readAsStream(id);
         try {
-            InputStream inputStream = originalStorage.readAsStream(id);
-            return new GzipCompressorInputStream(inputStream);
-        } catch (IOException e) {
+            return new GZIPInputStream(stored, bufferSize);
+        } catch (IOException | RuntimeException e) {
+            closeQuietly(stored, e);
             throw new StorageException("Can't read file", e, id);
         }
     }
 
     @Override
     public void delete(Long id) throws StorageException {
-        originalStorage.delete(id);
-        if (filesizeStorage != null) {
-            filesizeStorage.delete(id);
-        }
+        Objects.requireNonNull(id, "id");
+        locks.withLock(id, () -> {
+            originalStorage.delete(id);
+            if (filesizeStorage != null) {
+                filesizeStorage.delete(id);
+            }
+            return null;
+        });
     }
 
     @Override
@@ -207,40 +160,69 @@ public class GzipProxyStorage implements IStorage {
         if (!originalStorage.isExists(id)) {
             return 0L;
         }
-        return filesizeStorage == null ? geFileSizeWithFullReading(id) : getFilesizeFromStorage(id);
+        if (filesizeStorage == null) {
+            return decompressedSize(id);
+        }
+        Long kept = keptSize(id);
+        if (kept != null) {
+            return kept;
+        }
+        // Under the lock of the id: a save running meanwhile could otherwise get its size replaced by the size of
+        // the version it replaced.
+        return locks.withLock(id, () -> {
+            if (!originalStorage.isExists(id)) {
+                return 0L;
+            }
+            Long keptMeanwhile = keptSize(id);
+            if (keptMeanwhile != null) {
+                return keptMeanwhile;
+            }
+            long size = decompressedSize(id);
+            keepSize(id, size);
+            return size;
+        });
     }
 
-    private long getFilesizeFromStorage(Long id) throws StorageException {
-        try {
-            if (filesizeStorage.isExists(id)) {
-                try (InputStream in = filesizeStorage.readAsStream(id)) {
-                    return Long.parseLong(IOUtils.toString(in, StandardCharsets.UTF_8));
-                }
-            } else {
-                long res = geFileSizeWithFullReading(id);
-                saveFilesize(id, res);
-                return res;
-            }
+    /**
+     * The size from the filesize storage, or {@code null} if it has none or a damaged one.
+     */
+    private Long keptSize(Long id) throws StorageException {
+        if (!filesizeStorage.isExists(id)) {
+            return null;
+        }
+        try (InputStream in = filesizeStorage.readAsStream(id)) {
+            return Long.parseLong(new String(in.readAllBytes(), StandardCharsets.US_ASCII).trim());
+        } catch (NumberFormatException e) {
+            return null;
         } catch (IOException e) {
             throw new StorageException("Can't read filesize", e, id);
         }
     }
 
-    private void saveFilesize(Long id, long res) throws StorageException {
-        filesizeStorage.save(id, new ByteArrayInputStream(String.valueOf(res).getBytes()));
+    /**
+     * A size that can't be saved is deleted: without it {@link #size} finds the size from the file, with a stale
+     * one it would return a wrong size.
+     */
+    private void keepSize(Long id, long size) throws StorageException {
+        try {
+            filesizeStorage.save(id, new ByteArrayInputStream(String.valueOf(size).getBytes(StandardCharsets.US_ASCII)));
+        } catch (StorageException | RuntimeException e) {
+            try {
+                filesizeStorage.delete(id);
+            } catch (StorageException | RuntimeException deleteFailure) {
+                e.addSuppressed(deleteFailure);
+                throw new StorageException("Can't save filesize", e, id);
+            }
+        }
     }
 
-    private long geFileSizeWithFullReading(Long id) throws StorageException {
-        try (GZIPInputStream zis = new GZIPInputStream(originalStorage.readAsStream(id))) {
+    private long decompressedSize(Long id) throws StorageException {
+        try (InputStream in = readAsStream(id)) {
             long size = 0L;
-            byte[] buf = new byte[1024 * 8];
-            while (zis.available() > 0) {
-                int read = zis.read(buf);
-                if (read > 0) {
-                    size += read;
-                }
+            byte[] buffer = new byte[bufferSize];
+            for (int n; (n = in.read(buffer)) != -1; ) {
+                size += n;
             }
-
             return size;
         } catch (IOException e) {
             throw new StorageException("Can't read size", e, id);
@@ -255,5 +237,13 @@ public class GzipProxyStorage implements IStorage {
     @Override
     public IStorageInfo getStorageInfo() throws StorageException {
         return originalStorage.getStorageInfo();
+    }
+
+    private static void closeQuietly(InputStream in, Exception failure) {
+        try {
+            in.close();
+        } catch (IOException | RuntimeException e) {
+            failure.addSuppressed(e);
+        }
     }
 }
