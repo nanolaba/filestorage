@@ -6,6 +6,7 @@ import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
+import com.nanolaba.filestorage.util.HashingOutputStream;
 import com.nanolaba.filestorage.util.IdLocks;
 import com.nanolaba.filestorage.util.Sha256;
 
@@ -18,6 +19,7 @@ import java.security.DigestInputStream;
 import java.util.Objects;
 import java.util.zip.Deflater;
 import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * Keeps the files gzip-compressed in another storage, the {@link #setOriginalStorage original storage}.
@@ -146,6 +148,63 @@ public class GzipProxyStorage implements IStorage {
                 throw e;
             }
         });
+    }
+
+    /**
+     * Compresses what the writer writes into the original storage, on the calling thread. Unlike {@link #save} it
+     * compresses everything, {@link #setSkipIncompressible incompressible} or not.
+     */
+    @Override
+    public SaveResult write(Long id, ContentWriter writer) throws StorageException {
+        Objects.requireNonNull(id, "id");
+        return locks.withLock(id, () -> {
+            HashingOutputStream[] uncompressed = new HashingOutputStream[1];
+            try {
+                if (filesizeStorage != null) {
+                    filesizeStorage.delete(id);
+                }
+                originalStorage.write(id, out -> {
+                    LevelGzipOutputStream gzip = new LevelGzipOutputStream(out, bufferSize, compressionLevel);
+                    try {
+                        uncompressed[0] = new HashingOutputStream(gzip);
+                        writer.writeTo(uncompressed[0]);
+                        gzip.finish();
+                    } finally {
+                        gzip.end();
+                    }
+                });
+            } catch (StorageException e) {
+                throw new StorageException("Can't save file", e, id);
+            }
+            SaveResult result = uncompressed[0].result();
+            if (filesizeStorage != null) {
+                keepSize(id, result.getBytesSaved());
+            }
+            return result;
+        });
+    }
+
+    /**
+     * A JDK gzip stream with the compression level of the storage.
+     */
+    private static final class LevelGzipOutputStream extends GZIPOutputStream {
+
+        LevelGzipOutputStream(OutputStream out, int bufferSize, int level) throws IOException {
+            super(out, bufferSize);
+            def.setLevel(level);
+        }
+
+        /**
+         * Frees the native memory of the deflater without closing the stream under it.
+         */
+        void end() {
+            def.end();
+        }
+    }
+
+    @Override
+    public void forEachId(IdAction action) throws StorageException {
+        originalStorage.forEachId(action);
     }
 
     /**

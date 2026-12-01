@@ -9,6 +9,7 @@ import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.Sha256;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -47,6 +48,25 @@ public class MemoryStorage implements IStorage {
         try (StagedSave staged = stage(id, in)) {
             staged.commit();
             return staged.getResult();
+        }
+    }
+
+    @Override
+    public SaveResult write(Long id, ContentWriter writer) throws StorageException {
+        Objects.requireNonNull(id, "id");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            writer.writeTo(bytes);
+        } catch (IOException e) {
+            throw new StorageException("Can't save file", e, id);
+        }
+        return save(id, new ByteArrayInputStream(bytes.toByteArray()));
+    }
+
+    @Override
+    public void forEachId(IdAction action) throws StorageException {
+        for (Long id : data.keySet()) {
+            action.accept(id);
         }
     }
 

@@ -6,11 +6,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -23,6 +26,7 @@ import static com.nanolaba.filestorage.TestStreams.bytes;
 import static com.nanolaba.filestorage.TestStreams.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -196,6 +200,82 @@ public abstract class AbstractStorageTest<T extends IStorage> {
 
         assertTrue(in.isClosed());
         assertEquals("version 1", text(storage.readAsStream(1L)));
+    }
+
+    @Test
+    void forEachIdVisitsEveryStoredFile() throws Exception {
+        for (long id : new long[]{0, 1, 22, 1234, 1234567, -5, -1234, Long.MAX_VALUE, Long.MIN_VALUE}) {
+            storage.save(id, bytes("file " + id));
+        }
+        storage.delete(22L);
+        storage.stage(333L, bytes("staged, not committed"));
+
+        Set<Long> ids = new HashSet<>();
+        storage.forEachId(ids::add);
+
+        assertEquals(Set.of(0L, 1L, 1234L, 1234567L, -5L, -1234L, Long.MAX_VALUE, Long.MIN_VALUE), ids);
+    }
+
+    @Test
+    void aFailureOfTheIdActionStopsTheWalk() throws Exception {
+        storage.save(1L, bytes("1"));
+        storage.save(2L, bytes("2"));
+        StorageException failure = new StorageException("no database", null);
+        List<Long> visited = new ArrayList<>();
+
+        StorageException e = assertThrows(StorageException.class, () -> storage.forEachId(id -> {
+            visited.add(id);
+            throw failure;
+        }));
+
+        assertSame(failure, e);
+        assertEquals(1, visited.size());
+    }
+
+    @Test
+    void writeSavesWhatTheWriterWrites() throws Exception {
+        storage.save(1L, bytes("version 1"));
+
+        SaveResult result = storage.write(1L, out -> out.write("123".getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals("123", text(storage.readAsStream(1L)));
+        assertEquals(3L, storage.size(1L));
+        assertEquals(3L, result.getBytesSaved());
+        assertEquals("a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3", result.getSha256());
+    }
+
+    /**
+     * A ZipOutputStream and many other wrappers close the stream under them.
+     */
+    @Test
+    void theWriterMayCloseTheStream() throws Exception {
+        storage.write(1L, out -> {
+            out.write("12".getBytes(StandardCharsets.UTF_8));
+            out.close();
+        });
+
+        assertEquals("12", text(storage.readAsStream(1L)));
+    }
+
+    @Test
+    void aFailedWriteLeavesThePreviousVersion() throws Exception {
+        storage.save(1L, bytes("version 1"));
+
+        StorageException e = assertThrows(StorageException.class, () -> storage.write(1L, out -> {
+            out.write(new byte[100_000]);
+            throw new IOException("the generator failed");
+        }));
+
+        assertEquals("the generator failed", rootCause(e).getMessage());
+        assertEquals("version 1", text(storage.readAsStream(1L)));
+        assertEquals(9L, storage.size(1L));
+    }
+
+    private static Throwable rootCause(Throwable e) {
+        while (e.getCause() != null) {
+            e = e.getCause();
+        }
+        return e;
     }
 
     @Test

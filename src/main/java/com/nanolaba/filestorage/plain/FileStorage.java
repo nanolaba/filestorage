@@ -6,8 +6,8 @@ import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
+import com.nanolaba.filestorage.util.HashingOutputStream;
 import com.nanolaba.filestorage.util.IdLocks;
-import com.nanolaba.filestorage.util.Sha256;
 
 import java.io.File;
 import java.io.IOException;
@@ -25,7 +25,6 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
-import java.security.DigestInputStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
@@ -269,19 +268,50 @@ public class FileStorage implements IStorage {
         }
     }
 
+    @Override
+    public SaveResult write(Long id, ContentWriter writer) throws StorageException {
+        Objects.requireNonNull(id, "id");
+        try (Staged staged = stageWith(id, writer)) {
+            staged.commit();
+            return staged.getResult();
+        } catch (IOException e) {
+            throw new StorageException("Can't save file for id '" + id + "'", e, id);
+        }
+    }
+
     /**
      * Writes the file next to its target under a temporary name, which {@link StagedSave#commit()} renames over the
      * target. A temporary file left by a process that died is deleted by {@link #rebuild()}.
      */
     @Override
     public StagedSave stage(Long id, InputStream in) throws StorageException {
-        Path temp = null;
         boolean inputClosed = false;
         try {
             Objects.requireNonNull(id, "id");
-            FileStorageInfo info = info();
-            Path file = path(id);
+            Staged staged = stageWith(id, out -> copy(in, out));
+            // Before the file is staged: a failure to close the input still leaves the previous version.
+            inputClosed = true;
+            try {
+                in.close();
+            } catch (IOException e) {
+                staged.discard();
+                throw e;
+            }
+            return staged;
+        } catch (IOException e) {
+            throw new StorageException("Can't save file for id '" + id + "'", e, id);
+        } finally {
+            if (!inputClosed) {
+                closeQuietly(in);
+            }
+        }
+    }
 
+    private Staged stageWith(Long id, ContentWriter writer) throws IOException {
+        FileStorageInfo info = info();
+        Path file = path(id);
+        Path temp = null;
+        try {
             FileChannel opened = null;
             boolean directoriesCreated = false;
             while (opened == null) {
@@ -297,31 +327,93 @@ public class FileStorage implements IStorage {
                     // Another process has taken the name.
                 }
             }
-            long length;
-            DigestInputStream hashed = Sha256.digesting(in);
+            HashingOutputStream out;
             try (FileChannel channel = opened) {
-                length = copy(hashed, Channels.newOutputStream(channel));
+                out = new HashingOutputStream(Channels.newOutputStream(channel));
+                writer.writeTo(out);
                 if (syncOnSave) {
                     forceFile(channel);
                 }
             }
-            // Before the file is staged: a failure to close the input still leaves the previous version.
-            inputClosed = true;
-            in.close();
-
-            Staged staged = new Staged(id, info, file, temp, directoriesCreated,
-                    new SaveResult(length, Sha256.hex(hashed.getMessageDigest())));
+            Staged staged = new Staged(id, info, file, temp, directoriesCreated, out.result());
             temp = null;
             return staged;
-        } catch (IOException e) {
-            throw new StorageException("Can't save file for id '" + id + "'", e, id);
         } finally {
-            if (!inputClosed) {
-                closeQuietly(in);
-            }
             if (temp != null) {
                 deleteQuietly(temp);
             }
+        }
+    }
+
+    /**
+     * Walks the tree: the ids come from the names of the data files, and a file whose name does not give back its
+     * own path, such as one of another layout, is skipped.
+     */
+    @Override
+    public void forEachId(IdAction action) throws StorageException {
+        Path root = Paths.get(rootDirectory).toAbsolutePath();
+        String suffix = '.' + datafileExtension;
+        try {
+            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                    Long id = attributes.isRegularFile() ? idOf(root, file, suffix) : null;
+                    if (id != null) {
+                        try {
+                            action.accept(id);
+                        } catch (StorageException e) {
+                            throw new ActionFailure(e);
+                        }
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
+                    // A file deleted while the tree is walked.
+                    if (e instanceof NoSuchFileException) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    throw e;
+                }
+            });
+        } catch (ActionFailure e) {
+            throw e.failure;
+        } catch (IOException e) {
+            throw new StorageException("Can't list the files in " + root, e, null);
+        }
+    }
+
+    /**
+     * The id of a data file, or {@code null} for any other file.
+     */
+    private Long idOf(Path root, Path file, String suffix) {
+        String name = file.getFileName().toString();
+        if (!name.endsWith(suffix)) {
+            return null;
+        }
+        Path relative = root.relativize(file);
+        StringBuilder digits = new StringBuilder();
+        for (int i = 0; i < relative.getNameCount() - 1; i++) {
+            digits.append(relative.getName(i));
+        }
+        digits.append(name, 0, name.length() - suffix.length());
+        Long id;
+        try {
+            id = Long.valueOf(digits.toString());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        return path(id).equals(file) ? id : null;
+    }
+
+    private static final class ActionFailure extends RuntimeException {
+
+        final StorageException failure;
+
+        ActionFailure(StorageException failure) {
+            super(failure);
+            this.failure = failure;
         }
     }
 

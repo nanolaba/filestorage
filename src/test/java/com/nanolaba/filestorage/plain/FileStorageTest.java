@@ -151,6 +151,22 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
     }
 
     @Test
+    void forEachIdSkipsWhatIsNotADataFile() throws Exception {
+        storage.save(1234L, bytes("1"));
+        Files.writeString(tempDir.resolve("notes.dt"), "not an id");
+        Files.writeString(tempDir.resolve("0012.dt"), "not where id 12 lives");
+        Files.createDirectories(tempDir.resolve("12"));
+        Files.writeString(tempDir.resolve("12/3.dt"), "laid out in groups of 2");
+        Files.writeString(tempDir.resolve("123/5.dt.3k2j.tmp"), "a save under way");
+        Files.writeString(tempDir.resolve("123/6.gz"), "another extension");
+
+        List<Long> ids = new ArrayList<>();
+        storage.forEachId(ids::add);
+
+        assertEquals(List.of(1234L), ids);
+    }
+
+    @Test
     void aStagedFileIsCountedWhenItIsCommitted() throws Exception {
         storage.save(1L, bytes("12345"));
         StagedSave staged = storage.stage(1L, bytes("12"));
