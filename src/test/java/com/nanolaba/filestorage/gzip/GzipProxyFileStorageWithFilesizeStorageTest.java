@@ -1,47 +1,23 @@
 package com.nanolaba.filestorage.gzip;
 
 import com.nanolaba.filestorage.AbstractStorageTest;
-import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.plain.FileStorage;
-import org.apache.commons.io.FileUtils;
-import org.junit.After;
 
-import java.io.File;
-import java.io.IOException;
+import java.nio.file.Path;
+
+import static com.nanolaba.filestorage.gzip.GzipProxyFileStorageTest.fileStorage;
 
 public class GzipProxyFileStorageWithFilesizeStorageTest extends AbstractStorageTest<GzipProxyStorage> {
 
-    private FileStorage fileStorage;
-    private FileStorage filesizeStorage;
+    protected FileStorage filesizeStorage;
 
     @Override
-    protected GzipProxyStorage createStorage() throws StorageException, IOException {
-        fileStorage = createFilestorage("filestorage");
-        filesizeStorage = createFilestorage("fileSizeStorage");
+    protected GzipProxyStorage createStorage(Path dir) throws Exception {
+        filesizeStorage = fileStorage(dir.resolve("sizes"));
 
-
-        GzipProxyStorage gzipStorage = new GzipProxyStorage();
-        gzipStorage.setOriginalStorage(fileStorage);
-        gzipStorage.setFilesizeStorage(filesizeStorage);
-        return gzipStorage;
-    }
-
-    private static FileStorage createFilestorage(String rootDirectory) throws IOException, StorageException {
-        File directory = new File(rootDirectory);
-        if (directory.exists()) {
-            FileUtils.deleteDirectory(directory);
-        }
-
-        FileStorage storage = new FileStorage();
-        storage.setRootDirectory(rootDirectory);
-        storage.init();
+        GzipProxyStorage storage = new GzipProxyStorage();
+        storage.setOriginalStorage(fileStorage(dir.resolve("data")));
+        storage.setFilesizeStorage(filesizeStorage);
         return storage;
     }
-
-    @After
-    public void tearDown() throws Exception {
-        FileUtils.deleteDirectory(new File(fileStorage.getRootDirectory()));
-        FileUtils.deleteDirectory(new File(filesizeStorage.getRootDirectory()));
-    }
-
 }

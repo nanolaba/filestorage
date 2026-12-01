@@ -1,39 +1,23 @@
 package com.nanolaba.filestorage.gzip;
 
 import com.nanolaba.filestorage.AbstractStorageTest;
-import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.plain.FileStorage;
-import org.apache.commons.io.FileUtils;
-import org.junit.After;
 
-import java.io.File;
-import java.io.IOException;
+import java.nio.file.Path;
 
 public class GzipProxyFileStorageTest extends AbstractStorageTest<GzipProxyStorage> {
 
-    private FileStorage fileStorage;
-
     @Override
-    protected GzipProxyStorage createStorage() throws StorageException, IOException {
-        String rootDirectory = "filestorage";
-        File directory = new File(rootDirectory);
-        if (directory.exists()) {
-            FileUtils.deleteDirectory(directory);
-        }
-
-        fileStorage = new FileStorage();
-        fileStorage.setRootDirectory(rootDirectory);
-        fileStorage.init();
-
-
-        GzipProxyStorage gzipStorage = new GzipProxyStorage();
-        gzipStorage.setOriginalStorage(fileStorage);
-        return gzipStorage;
+    protected GzipProxyStorage createStorage(Path dir) throws Exception {
+        GzipProxyStorage storage = new GzipProxyStorage();
+        storage.setOriginalStorage(fileStorage(dir.resolve("data")));
+        return storage;
     }
 
-    @After
-    public void tearDown() throws Exception {
-        FileUtils.deleteDirectory(new File(fileStorage.getRootDirectory()));
+    static FileStorage fileStorage(Path dir) throws Exception {
+        FileStorage storage = new FileStorage();
+        storage.setRootDirectory(dir.toString());
+        storage.init();
+        return storage;
     }
-
 }

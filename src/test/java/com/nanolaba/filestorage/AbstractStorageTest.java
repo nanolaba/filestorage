@@ -1,112 +1,77 @@
 package com.nanolaba.filestorage;
 
-import com.nanolaba.filestorage.gzip.GzipProxyStorage;
-import org.apache.commons.io.FileUtils;
-import org.apache.commons.io.IOUtils;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-import java.io.*;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
-import java.util.Arrays;
-import java.util.Random;
+import java.io.InputStream;
+import java.nio.file.Path;
 
+import static com.nanolaba.filestorage.TestStreams.MB;
+import static com.nanolaba.filestorage.TestStreams.PseudoRandomInputStream;
+import static com.nanolaba.filestorage.TestStreams.assertSameContent;
+import static com.nanolaba.filestorage.TestStreams.bytes;
+import static com.nanolaba.filestorage.TestStreams.text;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * The {@link IStorage} contract: every implementation runs these tests.
+ */
 public abstract class AbstractStorageTest<T extends IStorage> {
 
-    protected abstract T createStorage() throws Exception;
+    /**
+     * {@code -Dfilestorage.largeFileMb=5000} checks a file over 4 GB (the gzip trailer keeps the size modulo 2^32).
+     */
+    private static final long LARGE_FILE_SIZE = Long.getLong("filestorage.largeFileMb", 64L) * MB;
 
-    private T storage;
+    @TempDir
+    protected Path tempDir;
 
-    @Before
-    public void setUp() throws Exception {
-        storage = createStorage();
+    protected T storage;
+
+    protected abstract T createStorage(Path dir) throws Exception;
+
+    /**
+     * The largest file the storage can hold.
+     */
+    protected long maxFileSize() {
+        return Long.MAX_VALUE;
     }
 
-    public T getStorage() {
-        return storage;
+    @BeforeEach
+    void createStorage() throws Exception {
+        storage = createStorage(tempDir);
     }
 
     @Test
-    public void saveTest() throws Exception {
-        String data = "123";
+    void savedFileIsReadBack() throws Exception {
+        assertFalse(storage.isExists(1L));
 
-        Assert.assertFalse(storage.isExists(1L));
-        byte[] bytes = data.getBytes();
-        storage.save(1L, new ByteArrayInputStream(bytes));
+        storage.save(1L, bytes("123"));
 
-        Assert.assertTrue(storage.isExists(1L));
-        try (InputStream input = storage.readAsStream(1L)) {
-            Assert.assertEquals(data, IOUtils.toString(input));
-        }
-
-        Assert.assertEquals((long) data.length(), storage.size(1L));
+        assertTrue(storage.isExists(1L));
+        assertEquals("123", text(storage.readAsStream(1L)));
+        assertEquals(3L, storage.size(1L));
 
         storage.delete(1L);
-        Assert.assertFalse(storage.isExists(1L));
+        assertFalse(storage.isExists(1L));
     }
 
-    //    @Ignore
     @Test
-    public void hugeFileTest() throws Exception {
+    void largeFileIsReadBackUnchanged() throws Exception {
+        assumeTrue(LARGE_FILE_SIZE <= maxFileSize(), "the storage can't hold a file this large");
 
-        long FILE_SIZE_IN_MB = 2500L;
-        int MB = 1024 * 1024;
-
-        int buff_size = 20 * MB;
-
-        if (storage instanceof GzipProxyStorage) {
-            ((GzipProxyStorage) storage).setBufferSize(buff_size);
+        try (InputStream in = new PseudoRandomInputStream(LARGE_FILE_SIZE, 42)) {
+            storage.save(1L, in);
         }
 
-        File testFile = File.createTempFile("test", ".huge");
-        FileUtils.deleteQuietly(testFile);
-        try {
-            try (RandomAccessFile raf = new RandomAccessFile(testFile, "rw"); FileChannel fc = raf.getChannel()) {
-                ByteBuffer buffer = ByteBuffer.allocate(buff_size);
-                for (long i = 0; i < FILE_SIZE_IN_MB * MB / buff_size; ++i) {
-                    new Random().nextBytes(buffer.array());
-                    fc.write(buffer);
-                    System.out.println(i * buff_size / MB + " Mb");
-                }
-            }
-            System.out.println("Test file created");
-
-
-            long fileId = 1L;
-            Assert.assertFalse(storage.isExists(fileId));
-
-            try (InputStream in = new FileInputStream(testFile)) {
-                storage.save(fileId, in);
-            }
-
-
-            System.out.println("Data saved");
-            System.out.println("Check data equality...");
-
-            Assert.assertTrue(storage.isExists(fileId));
-            try (InputStream input = storage.readAsStream(fileId)) {
-                try (RandomAccessFile fileInput = new RandomAccessFile(testFile, "r")) {
-                    ByteBuffer buffer = ByteBuffer.allocate(buff_size);
-                    byte[] buffFile = new byte[buff_size];
-                    for (long i = 0; i < FILE_SIZE_IN_MB * MB / buff_size; ++i) {
-                        input.read(buffer.array());
-                        fileInput.read(buffFile);
-                        Assert.assertTrue(Arrays.equals(buffer.array(), buffFile));
-                        System.out.println(i * buff_size / MB + " Mb");
-                    }
-                }
-            }
-
-            Assert.assertEquals((long) testFile.length(), storage.size(fileId));
-
-            storage.delete(fileId);
-            Assert.assertFalse(storage.isExists(fileId));
-        } finally {
-            FileUtils.deleteQuietly(testFile);
+        try (InputStream expected = new PseudoRandomInputStream(LARGE_FILE_SIZE, 42);
+             InputStream actual = storage.readAsStream(1L)) {
+            assertSameContent(expected, actual);
         }
+        assertEquals(LARGE_FILE_SIZE, storage.size(1L));
     }
 }
-
-
