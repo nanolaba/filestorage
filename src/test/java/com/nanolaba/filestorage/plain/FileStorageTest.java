@@ -16,6 +16,9 @@ import java.io.InputStream;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -328,6 +331,47 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
         assertEquals(3L, storage.getStorageInfo().getFileCount());
         assertEquals(6L, storage.getStorageInfo().getTotalSize());
         assertEquals(3L, fileStorage(tempDir).getStorageInfo().getFileCount(), "the saved count");
+    }
+
+    /**
+     * A process killed while it saves leaves its temporary file behind.
+     */
+    @Test
+    void rebuildDeletesTheTemporaryFilesOfInterruptedSaves() throws Exception {
+        storage.save(1234L, bytes("1"));
+        Path stale = temporaryFile("123/4.dt.3k2j.tmp", Duration.ofDays(2));
+        Path staleOfConverter = temporaryFile("123/5.gz.tmp", Duration.ofDays(2));
+        Path staleLayout = temporaryFile("storage.properties.3k2l.tmp", Duration.ofDays(2));
+        Path saving = temporaryFile("123/4.dt.3k2k.tmp", Duration.ofMinutes(10));
+        Path notOurs = temporaryFile("notes.tmp", Duration.ofDays(2));
+
+        storage.rebuild();
+
+        assertFalse(Files.exists(stale));
+        assertFalse(Files.exists(staleOfConverter));
+        assertFalse(Files.exists(staleLayout));
+        assertTrue(Files.exists(saving), "a save may still write it");
+        assertTrue(Files.exists(notOurs));
+        assertEquals("1", text(storage.readAsStream(1234L)));
+        assertEquals(1L, storage.getStorageInfo().getFileCount());
+    }
+
+    @Test
+    void theAgeOfTheTemporaryFilesToDeleteIsSet() throws Exception {
+        Path temp = temporaryFile("1.dt.3k2j.tmp", Duration.ofMinutes(10));
+
+        storage.setTemporaryFileMaxAge(Duration.ofMinutes(5));
+        storage.rebuild();
+
+        assertFalse(Files.exists(temp));
+    }
+
+    private Path temporaryFile(String name, Duration age) throws IOException {
+        Path file = tempDir.resolve(name);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "part of a file");
+        Files.setLastModifiedTime(file, FileTime.from(Instant.now().minus(age)));
+        return file;
     }
 
     @Test

@@ -22,8 +22,12 @@ import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 /**
  * Keeps every file as a file on disk.
@@ -50,6 +54,12 @@ public class FileStorage implements IStorage {
     private static final boolean WINDOWS = File.separatorChar == '\\';
 
     /**
+     * The temporary files of {@link #save}, of {@link com.nanolaba.filestorage.util.PlainToGzipConverter} and of
+     * {@link StorageLayout#write}.
+     */
+    private static final Pattern TEMPORARY_FILE = Pattern.compile("(-?\\d+\\..+|storage\\.properties\\.[0-9a-z]+)\\.tmp");
+
+    /**
      * Unique names for temporary files, cheaper than {@link Files#createTempFile}. Starting from the clock keeps two
      * processes apart; when they meet anyway, the file is created with the next name.
      */
@@ -65,6 +75,7 @@ public class FileStorage implements IStorage {
     private int bufferSize = 64 * 1024;
     private boolean syncOnSave = true;
     private boolean createRootDirectory = true;
+    private Duration temporaryFileMaxAge = Duration.ofDays(1);
     private volatile boolean directorySyncFailed;
     private volatile FileStorageInfo storageInfo;
 
@@ -206,19 +217,25 @@ public class FileStorage implements IStorage {
     }
 
     /**
-     * Counts the data files anew. Run it when nothing else changes the storage: a file saved or deleted while the
-     * tree is walked may be counted wrong.
+     * Counts the data files anew and deletes the temporary files of saves cut off by a killed process, those not
+     * written for {@link #setTemporaryFileMaxAge the maximum age}. Run it when nothing else changes the storage: a
+     * file saved or deleted while the tree is walked may be counted wrong.
      */
     @Override
     public void rebuild() throws StorageException {
         FileStorageInfo info = info();
         String suffix = '.' + datafileExtension;
+        FileTime staleBefore = FileTime.from(Instant.now().minus(temporaryFileMaxAge));
         long[] countAndSize = new long[2];
         try {
             Files.walkFileTree(Paths.get(rootDirectory), new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
-                    if (attributes.isRegularFile() && file.getFileName().toString().endsWith(suffix)) {
+                    String name = file.getFileName().toString();
+                    if (attributes.isRegularFile() && TEMPORARY_FILE.matcher(name).matches()
+                            && attributes.lastModifiedTime().compareTo(staleBefore) < 0) {
+                        deleteQuietly(file);
+                    } else if (attributes.isRegularFile() && name.endsWith(suffix)) {
                         countAndSize[0]++;
                         countAndSize[1] += attributes.size();
                     }
@@ -411,6 +428,21 @@ public class FileStorage implements IStorage {
 
     private Path path(Long id) {
         return getFileForId(rootDirectory, id).toPath();
+    }
+
+    public Duration getTemporaryFileMaxAge() {
+        return temporaryFileMaxAge;
+    }
+
+    /**
+     * How long a temporary file goes unwritten before {@link #rebuild()} takes it for the remains of a cut off save
+     * and deletes it. A day by default: a save writes its file all the time, however slow its input.
+     */
+    public void setTemporaryFileMaxAge(Duration temporaryFileMaxAge) {
+        if (temporaryFileMaxAge == null || temporaryFileMaxAge.isNegative()) {
+            throw new IllegalArgumentException("Not an age: " + temporaryFileMaxAge);
+        }
+        this.temporaryFileMaxAge = temporaryFileMaxAge;
     }
 
     public boolean isSyncOnSave() {
