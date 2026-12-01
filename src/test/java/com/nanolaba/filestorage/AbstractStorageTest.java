@@ -75,6 +75,17 @@ public abstract class AbstractStorageTest<T extends IStorage> {
         assertEquals(5L, storage.save(1L, bytes("12345")).getBytesSaved());
     }
 
+    /**
+     * The hash of the content as it was given, whatever the storage keeps on disk.
+     */
+    @Test
+    void saveReportsTheSha256OfTheInput() throws Exception {
+        assertEquals("a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+                storage.save(1L, bytes("123")).getSha256());
+        assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                storage.save(2L, bytes("")).getSha256());
+    }
+
     @Test
     void readWritesTheFileToTheStream() throws Exception {
         storage.save(1L, bytes("123"));

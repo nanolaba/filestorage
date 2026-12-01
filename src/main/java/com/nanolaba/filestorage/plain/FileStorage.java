@@ -6,6 +6,7 @@ import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.IdLocks;
+import com.nanolaba.filestorage.util.Sha256;
 
 import java.io.File;
 import java.io.IOException;
@@ -23,6 +24,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.security.DigestInputStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
@@ -283,8 +285,9 @@ public class FileStorage implements IStorage {
                 }
             }
             long length;
+            DigestInputStream hashed = Sha256.digesting(in);
             try (FileChannel channel = opened) {
-                length = copy(in, Channels.newOutputStream(channel));
+                length = copy(hashed, Channels.newOutputStream(channel));
                 if (syncOnSave) {
                     forceFile(channel);
                 }
@@ -309,7 +312,7 @@ public class FileStorage implements IStorage {
                 AtomicMove.replace(written, file);
             }
             temp = null;
-            SaveResult result = new SaveResult(length);
+            SaveResult result = new SaveResult(length, Sha256.hex(hashed.getMessageDigest()));
             if (syncOnSave) {
                 forceDirectories(file.getParent(), directoriesCreated);
             }

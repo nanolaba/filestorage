@@ -5,6 +5,7 @@ import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
+import com.nanolaba.filestorage.util.Sha256;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -54,7 +55,7 @@ public class MemoryStorage implements IStorage {
             totalSize.addAndGet(value.length - (previous == null ? 0L : previous.length));
             return value;
         });
-        return new SaveResult(value.length);
+        return new SaveResult(value.length, Sha256.hex(value));
     }
 
     @Override

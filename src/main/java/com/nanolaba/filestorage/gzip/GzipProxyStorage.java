@@ -6,12 +6,14 @@ import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.IdLocks;
+import com.nanolaba.filestorage.util.Sha256;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestInputStream;
 import java.util.Objects;
 import java.util.zip.Deflater;
 import java.util.zip.GZIPInputStream;
@@ -104,7 +106,8 @@ public class GzipProxyStorage implements IStorage {
         return locks.withLock(id, () -> {
             InputStream opened = in;
             try {
-                GzipCompressingInputStream gzip = new GzipCompressingInputStream(in, compressionLevel, bufferSize);
+                DigestInputStream hashed = Sha256.digesting(in);
+                GzipCompressingInputStream gzip = new GzipCompressingInputStream(hashed, compressionLevel, bufferSize);
                 opened = gzip;
                 if (filesizeStorage != null) {
                     // Gone before the file is replaced: if the process dies before the new size is kept, size()
@@ -115,7 +118,7 @@ public class GzipProxyStorage implements IStorage {
                 if (filesizeStorage != null) {
                     keepSize(id, gzip.getBytesRead());
                 }
-                return new SaveResult(gzip.getBytesRead());
+                return new SaveResult(gzip.getBytesRead(), Sha256.hex(hashed.getMessageDigest()));
             } catch (StorageException e) {
                 closeQuietly(opened, e);
                 throw new StorageException("Can't save file", e, id);
