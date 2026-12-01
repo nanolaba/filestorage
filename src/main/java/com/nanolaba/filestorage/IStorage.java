@@ -3,18 +3,48 @@ package com.nanolaba.filestorage;
 import java.io.InputStream;
 import java.io.OutputStream;
 
+/**
+ * A store of files ("blobs") identified by a {@code Long} id.
+ * <p>
+ * The contract every implementation keeps:
+ * <ul>
+ *     <li>The id must not be {@code null}: a {@code null} id throws {@link NullPointerException}.</li>
+ *     <li>{@link #save} replaces the file with the same id and closes the input stream, whether it succeeds or not.
+ *     If it fails, the previous version of the file stays as it was.</li>
+ *     <li>{@link #read} and {@link #readAsStream} of a missing file throw {@link StorageException}.</li>
+ *     <li>{@link #delete} of a missing file does nothing; {@link #size} of a missing file is {@code 0}.</li>
+ *     <li>The methods may be called from several threads at once.</li>
+ * </ul>
+ */
 public interface IStorage {
 
+    /**
+     * Recounts the statistics returned by {@link #getStorageInfo()} from the stored files.
+     */
     void rebuild() throws StorageException;
 
+    /**
+     * Saves the stream as the file with this id, replacing the previous version.
+     *
+     * @return the number of bytes read from the stream
+     */
     SaveResult save(Long id, InputStream in) throws StorageException;
 
+    /**
+     * Writes the file to the stream; the stream is left open.
+     */
     void read(Long id, OutputStream out) throws StorageException;
 
+    /**
+     * Opens the file for reading; the caller closes the stream.
+     */
     InputStream readAsStream(Long id) throws StorageException;
 
     void delete(Long id) throws StorageException;
 
+    /**
+     * The size of the file as it was saved, or {@code 0} if there is no such file.
+     */
     long size(Long id) throws StorageException;
 
     boolean isExists(Long id) throws StorageException;

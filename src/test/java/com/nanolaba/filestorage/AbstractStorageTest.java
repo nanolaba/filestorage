@@ -4,8 +4,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static com.nanolaba.filestorage.TestStreams.MB;
 import static com.nanolaba.filestorage.TestStreams.PseudoRandomInputStream;
@@ -14,6 +23,7 @@ import static com.nanolaba.filestorage.TestStreams.bytes;
 import static com.nanolaba.filestorage.TestStreams.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -61,6 +71,80 @@ public abstract class AbstractStorageTest<T extends IStorage> {
     }
 
     @Test
+    void saveReportsTheBytesOfTheInput() throws Exception {
+        assertEquals(5L, storage.save(1L, bytes("12345")).getBytesSaved());
+    }
+
+    @Test
+    void readWritesTheFileToTheStream() throws Exception {
+        storage.save(1L, bytes("123"));
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        storage.read(1L, out);
+
+        assertEquals("123", out.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void saveReplacesTheFileWithTheSameId() throws Exception {
+        storage.save(1L, bytes("first version"));
+        storage.save(1L, bytes("second"));
+
+        assertEquals("second", text(storage.readAsStream(1L)));
+        assertEquals(6L, storage.size(1L));
+    }
+
+    @Test
+    void saveClosesTheInput() throws Exception {
+        ClosingAwareInputStream in = new ClosingAwareInputStream("123");
+
+        storage.save(1L, in);
+
+        assertTrue(in.closed);
+    }
+
+    @Test
+    void sizeOfAMissingFileIsZero() throws Exception {
+        assertEquals(0L, storage.size(1L));
+    }
+
+    @Test
+    void readingAMissingFileFails() {
+        StorageException e = assertThrows(StorageException.class, () -> storage.readAsStream(7L));
+        assertEquals(7L, e.getFileId());
+
+        e = assertThrows(StorageException.class, () -> storage.read(7L, new ByteArrayOutputStream()));
+        assertEquals(7L, e.getFileId());
+    }
+
+    @Test
+    void deletingAMissingFileDoesNothing() throws Exception {
+        storage.save(1L, bytes("123"));
+
+        storage.delete(2L);
+
+        assertTrue(storage.isExists(1L));
+    }
+
+    @Test
+    void nullIdIsRejected() {
+        assertThrows(NullPointerException.class, () -> storage.save(null, bytes("123")));
+        assertThrows(NullPointerException.class, () -> storage.isExists(null));
+    }
+
+    @Test
+    void concurrentSavesAreAllKept() throws Exception {
+        int files = 2000;
+
+        inParallel(files, id -> storage.save(id, bytes("file " + id)));
+
+        assertEquals(files, storage.getStorageInfo().getFileCount());
+        for (long id = 0; id < files; id++) {
+            assertEquals("file " + id, text(storage.readAsStream(id)));
+        }
+    }
+
+    @Test
     void largeFileIsReadBackUnchanged() throws Exception {
         assumeTrue(LARGE_FILE_SIZE <= maxFileSize(), "the storage can't hold a file this large");
 
@@ -73,5 +157,49 @@ public abstract class AbstractStorageTest<T extends IStorage> {
             assertSameContent(expected, actual);
         }
         assertEquals(LARGE_FILE_SIZE, storage.size(1L));
+    }
+
+    public interface Task {
+        void run(long index) throws Exception;
+    }
+
+    /**
+     * Runs the task for indexes 0..count-1 on 8 threads; fails with the first failure of any of them.
+     */
+    public static void inParallel(int count, Task task) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            List<Future<?>> futures = new ArrayList<>(count);
+            for (long i = 0; i < count; i++) {
+                long index = i;
+                futures.add(pool.submit(() -> {
+                    task.run(index);
+                    return null;
+                }));
+            }
+            for (Future<?> future : futures) {
+                try {
+                    future.get();
+                } catch (ExecutionException e) {
+                    throw new AssertionError("A parallel task failed", e.getCause());
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static final class ClosingAwareInputStream extends ByteArrayInputStream {
+
+        boolean closed;
+
+        ClosingAwareInputStream(String s) {
+            super(s.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
     }
 }

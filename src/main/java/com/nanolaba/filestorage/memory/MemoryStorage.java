@@ -4,89 +4,101 @@ import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
-import org.apache.commons.io.IOUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
+/**
+ * Keeps the files in memory: for tests and for data that need not outlive the process.
+ */
 public class MemoryStorage implements IStorage {
 
-    private final Map<Long, byte[]> data = new HashMap<>();
-    private long totalSize;
+    private final Map<Long, byte[]> data = new ConcurrentHashMap<>();
+    private final AtomicLong totalSize = new AtomicLong();
+
+    private final IStorageInfo storageInfo = new IStorageInfo() {
+        @Override
+        public long getFileCount() throws StorageException {
+            return data.size();
+        }
+
+        @Override
+        public long getTotalSize() throws StorageException {
+            return totalSize.get();
+        }
+    };
 
     @Override
     public void rebuild() throws StorageException {
-
+        totalSize.set(data.values().stream().mapToLong(value -> value.length).sum());
     }
 
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
-        try {
-            byte[] value = IOUtils.toByteArray(in);
-            data.put(id, value);
-            totalSize += (long) value.length;
-            return new SaveResult(value.length);
+        Objects.requireNonNull(id, "id");
+        byte[] value;
+        try (in) {
+            value = in.readAllBytes();
         } catch (IOException e) {
-            throw new StorageException(e, id);
+            throw new StorageException("Can't save file", e, id);
         }
+        // The size changes in the same atomic step as the map, so concurrent saves of one id can't skew it.
+        data.compute(id, (key, previous) -> {
+            totalSize.addAndGet(value.length - (previous == null ? 0L : previous.length));
+            return value;
+        });
+        return new SaveResult(value.length);
     }
 
     @Override
     public void read(Long id, OutputStream out) throws StorageException {
-        if (isExists(id)) {
-            try {
-                IOUtils.write(data.get(id), out);
-            } catch (IOException e) {
-                throw new StorageException(e, id);
-            }
-        } else {
-            throw new StorageException("The file for id '" + id + "' does not exist", id);
+        try {
+            out.write(get(id));
+        } catch (IOException e) {
+            throw new StorageException("Can't read file", e, id);
         }
     }
 
     @Override
     public InputStream readAsStream(Long id) throws StorageException {
-        if (isExists(id)) {
-            return new ByteArrayInputStream(data.get(id));
-        } else {
+        return new ByteArrayInputStream(get(id));
+    }
+
+    private byte[] get(Long id) throws StorageException {
+        byte[] value = data.get(Objects.requireNonNull(id, "id"));
+        if (value == null) {
             throw new StorageException("The file for id '" + id + "' does not exist", id);
         }
+        return value;
     }
 
     @Override
     public void delete(Long id) throws StorageException {
-        if (isExists(id)) {
-            totalSize -= (long) data.get(id).length;
-            data.remove(id);
-        }
+        data.computeIfPresent(Objects.requireNonNull(id, "id"), (key, previous) -> {
+            totalSize.addAndGet(-previous.length);
+            return null;
+        });
     }
 
     @Override
     public long size(Long id) throws StorageException {
-        return data.get(id).length;
+        byte[] value = data.get(Objects.requireNonNull(id, "id"));
+        return value == null ? 0L : value.length;
     }
 
     @Override
     public boolean isExists(Long id) throws StorageException {
-        return data.containsKey(id);
+        return data.containsKey(Objects.requireNonNull(id, "id"));
     }
 
     @Override
     public IStorageInfo getStorageInfo() throws StorageException {
-        return new IStorageInfo() {
-            @Override
-            public long getFileCount() throws StorageException {
-                return data.size();
-            }
-
-            @Override
-            public long getTotalSize() throws StorageException {
-                return totalSize;
-            }
-        };
+        return storageInfo;
     }
 }

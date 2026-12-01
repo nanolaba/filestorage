@@ -67,7 +67,7 @@ public class GzipProxyStorage implements IStorage {
 
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
-
+        java.util.Objects.requireNonNull(id, "id");
         try {
 
             CountDownLatch latch = new CountDownLatch(2);
@@ -204,6 +204,9 @@ public class GzipProxyStorage implements IStorage {
 
     @Override
     public long size(Long id) throws StorageException {
+        if (!originalStorage.isExists(id)) {
+            return 0L;
+        }
         return filesizeStorage == null ? geFileSizeWithFullReading(id) : getFilesizeFromStorage(id);
     }
 
