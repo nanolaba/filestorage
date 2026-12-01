@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.zip.Deflater;
 
 /**
@@ -21,7 +22,8 @@ import java.util.zip.Deflater;
  * files.
  * <p>
  * Each {@code .gz} file appears whole or not at all, and the original is deleted only after it: a conversion that
- * stopped half way is finished by running it again.
+ * stopped half way is finished by running it again. Run it while nothing writes to the storage: a file saved again
+ * while it is converted is kept, and the conversion stops with an error.
  */
 public class PlainToGzipConverter {
 
@@ -30,8 +32,8 @@ public class PlainToGzipConverter {
     private boolean skipIncompressible = true;
 
     private String rootFolder;
-    private String sourceFileExtention = "dt";
-    private String destFileExtention = "gz";
+    private String sourceFileExtension = "dt";
+    private String destFileExtension = "gz";
 
     public String getRootFolder() {
         return rootFolder;
@@ -41,20 +43,52 @@ public class PlainToGzipConverter {
         this.rootFolder = rootFolder;
     }
 
+    public String getSourceFileExtension() {
+        return sourceFileExtension;
+    }
+
+    public void setSourceFileExtension(String sourceFileExtension) {
+        this.sourceFileExtension = sourceFileExtension;
+    }
+
+    public String getDestFileExtension() {
+        return destFileExtension;
+    }
+
+    public void setDestFileExtension(String destFileExtension) {
+        this.destFileExtension = destFileExtension;
+    }
+
+    /**
+     * @deprecated misspelt: use {@link #getSourceFileExtension()}
+     */
+    @Deprecated
     public String getSourceFileExtention() {
-        return sourceFileExtention;
+        return getSourceFileExtension();
     }
 
-    public void setSourceFileExtention(String sourceFileExtention) {
-        this.sourceFileExtention = sourceFileExtention;
+    /**
+     * @deprecated misspelt: use {@link #setSourceFileExtension(String)}
+     */
+    @Deprecated
+    public void setSourceFileExtention(String sourceFileExtension) {
+        setSourceFileExtension(sourceFileExtension);
     }
 
+    /**
+     * @deprecated misspelt: use {@link #getDestFileExtension()}
+     */
+    @Deprecated
     public String getDestFileExtention() {
-        return destFileExtention;
+        return getDestFileExtension();
     }
 
-    public void setDestFileExtention(String destFileExtention) {
-        this.destFileExtention = destFileExtention;
+    /**
+     * @deprecated misspelt: use {@link #setDestFileExtension(String)}
+     */
+    @Deprecated
+    public void setDestFileExtention(String destFileExtension) {
+        setDestFileExtension(destFileExtension);
     }
 
     public int getCompressionLevel() {
@@ -79,9 +113,17 @@ public class PlainToGzipConverter {
         this.skipIncompressible = skipIncompressible;
     }
 
-    public void startConvertion() throws IOException {
+    public void startConversion() throws IOException {
         convertFolder(new File(rootFolder));
         changeLayout(Paths.get(rootFolder));
+    }
+
+    /**
+     * @deprecated misspelt: use {@link #startConversion()}
+     */
+    @Deprecated
+    public void startConvertion() throws IOException {
+        startConversion();
     }
 
     /**
@@ -91,8 +133,8 @@ public class PlainToGzipConverter {
      */
     private void changeLayout(Path root) throws IOException {
         StorageLayout layout = StorageLayout.read(root);
-        if (layout != null && layout.getDatafileExtension().equals(sourceFileExtention)) {
-            new StorageLayout(destFileExtention, layout.getMaxSubdirNameLength()).write(root);
+        if (layout != null && layout.getDatafileExtension().equals(sourceFileExtension)) {
+            new StorageLayout(destFileExtension, layout.getMaxSubdirNameLength()).write(root);
         }
     }
 
@@ -102,7 +144,7 @@ public class PlainToGzipConverter {
             for (File file : files) {
                 if (file.isDirectory()) {
                     convertFolder(file);
-                } else if (file.getName().endsWith('.' + sourceFileExtention)) {
+                } else if (file.getName().endsWith('.' + sourceFileExtension)) {
                     convertFile(file);
                 }
             }
@@ -110,6 +152,7 @@ public class PlainToGzipConverter {
     }
 
     protected void convertFile(File file) throws IOException {
+        BasicFileAttributes before = Files.readAttributes(file.toPath(), BasicFileAttributes.class);
         Path target = createNewFile(file).toPath();
         Path temp = target.resolveSibling(target.getFileName() + ".tmp");
         try {
@@ -124,6 +167,12 @@ public class PlainToGzipConverter {
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temp);
+        }
+        BasicFileAttributes after = Files.readAttributes(file.toPath(), BasicFileAttributes.class);
+        if (after.size() != before.size() || !after.lastModifiedTime().equals(before.lastModifiedTime())) {
+            // Saved again meanwhile: deleting it would lose the new version, which a rerun converts.
+            throw new IOException(file + " changed while it was converted; run the conversion again when nothing"
+                    + " writes to the storage");
         }
         if (!deleteOldFile(file)) {
             throw new IOException("Can't delete " + file + " after converting it to " + target);
@@ -152,6 +201,6 @@ public class PlainToGzipConverter {
 
     protected File createNewFile(File file) {
         String fileName = file.getAbsolutePath();
-        return new File(fileName.substring(0, fileName.length() - sourceFileExtention.length()) + destFileExtention);
+        return new File(fileName.substring(0, fileName.length() - sourceFileExtension.length()) + destFileExtension);
     }
 }

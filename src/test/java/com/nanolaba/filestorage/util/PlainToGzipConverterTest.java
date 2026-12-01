@@ -6,7 +6,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -19,6 +22,7 @@ import static com.nanolaba.filestorage.TestStreams.startsIncompressible;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class PlainToGzipConverterTest {
@@ -37,7 +41,7 @@ public class PlainToGzipConverterTest {
 
         PlainToGzipConverter converter = new PlainToGzipConverter();
         converter.setRootFolder(root.toString());
-        converter.startConvertion();
+        converter.startConversion();
 
         for (int i = 0; i < NUMBER_OF_FILES; ++i) {
             assertFalse(oldStorage.isExists((long) i));
@@ -63,7 +67,7 @@ public class PlainToGzipConverterTest {
         PlainToGzipConverter converter = new PlainToGzipConverter();
         converter.setRootFolder(root.toString());
         converter.setCompressionLevel(Deflater.NO_COMPRESSION);
-        converter.startConvertion();
+        converter.startConversion();
 
         assertTrue(Files.size(root.resolve("1.gz")) > text.length);
     }
@@ -75,9 +79,35 @@ public class PlainToGzipConverterTest {
 
         PlainToGzipConverter converter = new PlainToGzipConverter();
         converter.setRootFolder(root.toString());
-        converter.startConvertion();
+        converter.startConversion();
 
         assertTrue(Files.size(root.resolve("1.gz")) > input.length);
+    }
+
+    /**
+     * The converter runs on a storage nothing writes to; if a save slips in anyway, its file must not be deleted.
+     */
+    @Test
+    void aFileChangedWhileItIsConvertedIsKept() throws Exception {
+        fileStorage("dt").save(1L, new ByteArrayInputStream(compressibleText(10_000, 1)));
+        PlainToGzipConverter converter = new PlainToGzipConverter() {
+            @Override
+            protected File createNewFile(File file) {
+                try {
+                    // A save replaces the file after the converter has looked at it.
+                    Files.writeString(file.toPath(), "the newer version");
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                return super.createNewFile(file);
+            }
+        };
+        converter.setRootFolder(root.toString());
+
+        IOException e = assertThrows(IOException.class, converter::startConversion);
+
+        assertTrue(e.getMessage().contains("changed"), e.getMessage());
+        assertEquals("the newer version", Files.readString(root.resolve("1.dt")));
     }
 
     @Test
@@ -88,7 +118,7 @@ public class PlainToGzipConverterTest {
 
         PlainToGzipConverter converter = new PlainToGzipConverter();
         converter.setRootFolder(root.toString());
-        converter.startConvertion();
+        converter.startConversion();
 
         try (Stream<Path> files = Files.walk(root)) {
             assertEquals(List.of("1.gz", "123/4.gz", "info.properties", "storage.properties"), files.filter(Files::isRegularFile)
