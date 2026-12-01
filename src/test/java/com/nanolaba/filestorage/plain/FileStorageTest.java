@@ -2,6 +2,7 @@ package com.nanolaba.filestorage.plain;
 
 import com.nanolaba.filestorage.AbstractStorageTest;
 import com.nanolaba.filestorage.IStorageInfo;
+import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.TestStreams.BrokenInputStream;
 import org.junit.jupiter.api.Test;
@@ -9,8 +10,10 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -228,6 +231,106 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
         IStorageInfo info = fileStorage(tempDir).getStorageInfo();
         assertEquals(0L, info.getFileCount());
         assertEquals(0L, info.getTotalSize());
+    }
+
+    /**
+     * After a power loss a file that was only renamed may be empty: the data must reach the disk before the rename,
+     * the new name after it.
+     */
+    @Test
+    void theDataReachesTheDiskBeforeItReplacesThePreviousVersion() throws Exception {
+        SyncRecordingStorage storage = syncRecordingStorage();
+
+        storage.save(1L, bytes("version 1"));
+        storage.save(1L, bytes("version 2"));
+
+        assertEquals(List.of(
+                "file of 9 bytes, the target holds nothing",
+                "directory <root>, the target holds version 1",
+                "file of 9 bytes, the target holds version 1",
+                "directory <root>, the target holds version 2"), storage.events);
+    }
+
+    @Test
+    void onlyTheDirectoryOfTheFileIsForcedWhenItExists() throws Exception {
+        SyncRecordingStorage storage = syncRecordingStorage();
+
+        storage.save(1234567L, bytes("a"));
+        storage.events.clear();
+        storage.save(1234568L, bytes("b"));
+
+        assertEquals(List.of(
+                "file of 1 bytes, the target holds nothing",
+                "directory 123/456, the target holds b"), storage.events);
+    }
+
+    @Test
+    void theDirectoriesCreatedForAFileReachTheDisk() throws Exception {
+        SyncRecordingStorage storage = syncRecordingStorage();
+
+        storage.save(1234567L, bytes("a"));
+
+        assertEquals(List.of(
+                "file of 1 bytes, the target holds nothing",
+                "directory 123/456, the target holds a",
+                "directory 123, the target holds a",
+                "directory <root>, the target holds a"), storage.events);
+    }
+
+    @Test
+    void nothingIsForcedWhenSyncIsOff() throws Exception {
+        SyncRecordingStorage storage = syncRecordingStorage();
+        storage.setSyncOnSave(false);
+
+        storage.save(1234567L, bytes("a"));
+
+        assertEquals(List.of(), storage.events);
+        assertEquals("a", text(storage.readAsStream(1234567L)));
+    }
+
+    private SyncRecordingStorage syncRecordingStorage() throws Exception {
+        SyncRecordingStorage storage = new SyncRecordingStorage(tempDir);
+        storage.setRootDirectory(tempDir.toString());
+        storage.init();
+        return storage;
+    }
+
+    /**
+     * Records what is on the disk each time the storage forces a file or a directory to it.
+     */
+    private static final class SyncRecordingStorage extends FileStorage {
+
+        final List<String> events = new ArrayList<>();
+        private final Path root;
+        private Path target;
+
+        SyncRecordingStorage(Path root) {
+            this.root = root;
+        }
+
+        @Override
+        public SaveResult save(Long id, InputStream in) throws StorageException {
+            target = getFileForId(getRootDirectory(), id).toPath();
+            return super.save(id, in);
+        }
+
+        @Override
+        protected void forceFile(FileChannel channel) throws IOException {
+            events.add("file of " + channel.size() + " bytes, the target holds " + target());
+            super.forceFile(channel);
+        }
+
+        @Override
+        protected void forceDirectory(Path directory) throws IOException {
+            String name = Files.isSameFile(directory, root) ? "<root>"
+                    : root.relativize(directory).toString().replace('\\', '/');
+            events.add("directory " + name + ", the target holds " + target());
+            super.forceDirectory(directory);
+        }
+
+        private String target() throws IOException {
+            return Files.exists(target) ? Files.readString(target) : "nothing";
+        }
     }
 
     private static byte[] filled(int size, byte value) {

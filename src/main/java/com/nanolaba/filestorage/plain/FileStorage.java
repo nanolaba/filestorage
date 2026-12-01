@@ -10,6 +10,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -31,7 +33,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * as they are.
  * <p>
  * A file is written to a temporary file next to it and then renamed over the old version, so a reader never sees a
- * half-written file and a failed save leaves the previous version in place.
+ * half-written file and a failed save leaves the previous version in place. With {@link #setSyncOnSave sync on save}
+ * (the default) the data reaches the disk before the rename and the new name after it, so a power loss can't leave an
+ * empty file under the name either; on Windows the new name may then be lost, giving the previous version back.
  * <p>
  * Configure it with the setters and call {@link #init()} before use.
  */
@@ -40,6 +44,8 @@ public class FileStorage implements IStorage {
     private static final System.Logger LOG = System.getLogger(FileStorage.class.getName());
 
     private static final String TEMP_SUFFIX = ".tmp";
+
+    private static final boolean WINDOWS = File.separatorChar == '\\';
 
     /**
      * Unique names for temporary files, cheaper than {@link Files#createTempFile}. Starting from the clock keeps two
@@ -55,6 +61,8 @@ public class FileStorage implements IStorage {
 
     private int maxSubdirNameLength = 3;
     private int bufferSize = 64 * 1024;
+    private boolean syncOnSave = true;
+    private volatile boolean directorySyncFailed;
     private volatile FileStorageInfo storageInfo;
 
     private String datafileExtension = "dt";
@@ -163,22 +171,27 @@ public class FileStorage implements IStorage {
             FileStorageInfo info = info();
             Path file = path(id);
 
-            OutputStream opened = null;
+            FileChannel opened = null;
+            boolean directoriesCreated = false;
             while (opened == null) {
                 temp = file.resolveSibling(file.getFileName() + "." + Long.toString(TEMP_NAMES.incrementAndGet(), 36)
                         + TEMP_SUFFIX);
                 try {
-                    opened = Files.newOutputStream(temp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                    opened = FileChannel.open(temp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
                 } catch (NoSuchFileException e) {
                     // The first file in this directory: creating the directories every time costs a system call.
                     Files.createDirectories(file.getParent());
+                    directoriesCreated = true;
                 } catch (FileAlreadyExistsException e) {
                     // Another process has taken the name.
                 }
             }
             long length;
-            try (OutputStream out = opened) {
-                length = copy(in, out);
+            try (FileChannel channel = opened) {
+                length = copy(in, Channels.newOutputStream(channel));
+                if (syncOnSave) {
+                    forceFile(channel);
+                }
             }
             // Before the file is replaced: a failure to close the input still leaves the previous version.
             inputClosed = true;
@@ -196,6 +209,9 @@ public class FileStorage implements IStorage {
                 return new SaveResult(length);
             });
             temp = null;
+            if (syncOnSave) {
+                forceDirectories(file.getParent(), directoriesCreated);
+            }
             return result;
         } catch (IOException e) {
             throw new StorageException("Can't save file for id '" + id + '\'', e, id);
@@ -317,6 +333,63 @@ public class FileStorage implements IStorage {
 
     private Path path(Long id) {
         return getFileForId(rootDirectory, id).toPath();
+    }
+
+    public boolean isSyncOnSave() {
+        return syncOnSave;
+    }
+
+    /**
+     * Whether {@link #save} returns only after the file is on the disk, so a power loss right after it can't leave
+     * an empty or a half-written file. On by default; it costs a few milliseconds a save, more on slow disks.
+     */
+    public void setSyncOnSave(boolean syncOnSave) {
+        this.syncOnSave = syncOnSave;
+    }
+
+    /**
+     * Writes the data of a saved file to the disk before it replaces the previous version.
+     */
+    protected void forceFile(FileChannel channel) throws IOException {
+        channel.force(true);
+    }
+
+    /**
+     * Writes the entries of a directory to the disk, so a file renamed into it keeps its name after a power loss.
+     * Does nothing on Windows, where a directory can't be opened as a file.
+     */
+    protected void forceDirectory(Path directory) throws IOException {
+        if (WINDOWS) {
+            return;
+        }
+        try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
+            channel.force(true);
+        }
+    }
+
+    /**
+     * The directory of a saved file and, if the save created directories, every directory up to the root, since each
+     * holds the entry of a new one. The file is saved by then, so a failure is logged, not thrown; a file system that
+     * can't force a directory is logged once.
+     */
+    private void forceDirectories(Path directory, boolean created) {
+        if (directorySyncFailed) {
+            return;
+        }
+        Path root = Paths.get(rootDirectory).toAbsolutePath();
+        try {
+            forceDirectory(directory);
+            if (created) {
+                for (Path parent = directory.getParent(); parent != null && parent.startsWith(root);
+                     parent = parent.getParent()) {
+                    forceDirectory(parent);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            directorySyncFailed = true;
+            LOG.log(System.Logger.Level.WARNING, "Can't write the directories of the storage " + rootDirectory
+                    + " to the disk; a file saved just before a power loss may be lost", e);
+        }
     }
 
     public File getFileForId(String rootDirectory, Long id) {
