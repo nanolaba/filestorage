@@ -100,6 +100,42 @@ class ReadOnlyFileStorageTest {
         assertEquals(before, snapshot(tempDir));
     }
 
+    /**
+     * The contract of IStorage: a null id is a NullPointerException, and save() and stage() close the input anyway.
+     */
+    @Test
+    void aNullIdIsANullPointerException() throws Exception {
+        try (FileStorage original = writable(tempDir, "dt")) {
+            original.save(1L, bytes("one"));
+        }
+        try (ReadOnlyFileStorage storage = readOnly(tempDir, "dt")) {
+            AtomicBoolean saveClosed = new AtomicBoolean();
+            AtomicBoolean stageClosed = new AtomicBoolean();
+
+            assertThrows(NullPointerException.class, () -> storage.save(null, closing(saveClosed)));
+            assertThrows(NullPointerException.class, () -> storage.stage(null, closing(stageClosed)));
+            assertThrows(NullPointerException.class, () -> storage.write(null, out -> out.write(1)));
+            assertThrows(NullPointerException.class, () -> storage.delete(null));
+
+            assertTrue(saveClosed.get());
+            assertTrue(stageClosed.get());
+        }
+    }
+
+    @Test
+    void withoutARootAChangeIsRefusedAllTheSame() {
+        ReadOnlyFileStorage storage = new ReadOnlyFileStorage();
+        AtomicBoolean closed = new AtomicBoolean();
+
+        UnsupportedOperationException e = assertThrows(UnsupportedOperationException.class,
+                () -> storage.save(1L, closing(closed)));
+        assertEquals("The storage is read-only", e.getMessage());
+        assertTrue(closed.get());
+        assertThrows(UnsupportedOperationException.class, () -> storage.write(1L, out -> out.write(1)));
+        assertThrows(UnsupportedOperationException.class, () -> storage.delete(1L));
+        assertThrows(UnsupportedOperationException.class, storage::rebuild);
+    }
+
     @Test
     void aMissingRootIsRefusedAndNotCreated() {
         Path root = tempDir.resolve("missing");

@@ -14,7 +14,8 @@ import java.util.Objects;
  * application. Opening it changes nothing on the disk and starts no thread: {@link #init()} refuses a missing root
  * instead of creating it, checks the layout against {@code storage.properties} or the files without writing the file,
  * and {@link #getStorageInfo()} only reads the statistics other instances wrote. Every method that would change a
- * file throws {@link UnsupportedOperationException}.
+ * file throws {@link UnsupportedOperationException}, or {@link NullPointerException} for a {@code null} id, as every
+ * storage does.
  * <p>
  * Configure it as a {@link FileStorage}, with the same extension and subdirectory length as the storage that wrote
  * the root. It is also what a {@link com.nanolaba.filestorage.gzip.GzipProxyStorage} wants as its filesize storage over
@@ -28,8 +29,9 @@ public class ReadOnlyFileStorage extends FileStorage {
     }
 
     private UnsupportedOperationException refusal() {
-        return new UnsupportedOperationException(
-                "The storage in " + Paths.get(getRootDirectory()).toAbsolutePath() + " is read-only");
+        String root = getRootDirectory();
+        return new UnsupportedOperationException(root == null ? "The storage is read-only"
+                : "The storage in " + Paths.get(root).toAbsolutePath() + " is read-only");
     }
 
     private static void closeQuietly(InputStream in) {
@@ -45,17 +47,20 @@ public class ReadOnlyFileStorage extends FileStorage {
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
         closeQuietly(in);
+        Objects.requireNonNull(id, "id");
         throw refusal();
     }
 
     @Override
     public StagedSave stage(Long id, InputStream in) throws StorageException {
         closeQuietly(in);
+        Objects.requireNonNull(id, "id");
         throw refusal();
     }
 
     @Override
     public SaveResult write(Long id, ContentWriter writer) throws StorageException {
+        Objects.requireNonNull(id, "id");
         throw refusal();
     }
 
