@@ -9,7 +9,7 @@ public class GzipProxyFileStorageTest extends AbstractStorageTest<GzipProxyStora
 
     @Override
     protected boolean tracksStatistics() {
-        return false; // the original FileStorage keeps no day history yet
+        return false; // the original FileStorage is set up without statistics, as by default
     }
 
     @Override

@@ -19,6 +19,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -30,6 +31,7 @@ import java.util.stream.Stream;
 import static com.nanolaba.filestorage.TestStreams.KB;
 import static com.nanolaba.filestorage.TestStreams.bytes;
 import static com.nanolaba.filestorage.TestStreams.text;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -39,14 +41,12 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
 
     @Override
     protected FileStorage createStorage(Path dir) throws Exception {
-        return fileStorage(dir);
+        return FileStorageStatisticsTest.tracked(dir, Clock.systemUTC());
     }
 
-    @Override
-    protected boolean tracksStatistics() {
-        return false; // until FileStorageInfo keeps the day history
-    }
-
+    /**
+     * A storage set up as by default: without statistics, it reads them from the disk.
+     */
     static FileStorage fileStorage(Path dir) throws Exception {
         FileStorage storage = new FileStorage();
         storage.setRootDirectory(dir.toString());
@@ -124,6 +124,7 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
     void storageInfoSurvivesARestart() throws Exception {
         storage.save(1L, bytes("12345"));
         storage.save(2L, bytes("123"));
+        storage.close();
 
         IStorageInfo info = fileStorage(tempDir).getStorageInfo();
 
@@ -137,6 +138,7 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
 
         assertEquals(2000L, storage.getStorageInfo().getFileCount());
         assertEquals(6000L, storage.getStorageInfo().getTotalSize());
+        storage.close();
         assertEquals(2000L, fileStorage(tempDir).getStorageInfo().getFileCount(), "the saved count");
     }
 
@@ -221,10 +223,7 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
     @Test
     void withoutStatisticsTheCountsChangeOnlyOnRebuild() throws Exception {
         Path root = tempDir.resolve("untracked");
-        FileStorage storage = new FileStorage();
-        storage.setRootDirectory(root.toString());
-        storage.setTrackStatistics(false);
-        storage.init();
+        FileStorage storage = fileStorage(root);
 
         storage.save(1L, bytes("12345"));
         storage.save(2L, bytes("123"));
@@ -242,6 +241,9 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
         assertEquals(1L, storage.getStorageInfo().getTotalSize());
     }
 
+    /**
+     * Logs a warning: info.properties can't be replaced while a directory has its name.
+     */
     @Test
     void saveSucceedsWhenTheStatisticsCantBeWritten() throws Exception {
         Files.createDirectory(tempDir.resolve("info.properties"));
@@ -250,6 +252,9 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
 
         assertEquals("123", text(storage.readAsStream(1L)));
         assertEquals(1L, storage.getStorageInfo().getFileCount());
+        assertDoesNotThrow(FileStorageStatisticsTest.info(storage)::flush);
+        assertEquals(1L, storage.getStorageInfo().getFileCount());
+        Files.delete(tempDir.resolve("info.properties")); // close() writes them then, without waiting for the rename
     }
 
     @Test

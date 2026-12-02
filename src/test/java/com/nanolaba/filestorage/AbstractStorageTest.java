@@ -1,5 +1,6 @@
 package com.nanolaba.filestorage;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -82,6 +83,13 @@ public abstract class AbstractStorageTest<T extends IStorage> {
     @BeforeEach
     void createStorage() throws Exception {
         storage = createStorage(tempDir);
+    }
+
+    @AfterEach
+    void closeStorage() throws Exception {
+        if (storage instanceof AutoCloseable) {
+            ((AutoCloseable) storage).close();
+        }
     }
 
     @Test
@@ -337,7 +345,9 @@ public abstract class AbstractStorageTest<T extends IStorage> {
 
         inParallel(files, id -> storage.save(id, bytes("file " + id)));
 
-        assertEquals(files, storage.getStorageInfo().getFileCount());
+        if (tracksStatistics()) {
+            assertEquals(files, storage.getStorageInfo().getFileCount());
+        }
         for (long id = 0; id < files; id++) {
             assertEquals("file " + id, text(storage.readAsStream(id)));
         }

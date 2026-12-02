@@ -21,7 +21,9 @@ import java.io.OutputStream;
 public interface IStorage {
 
     /**
-     * Recounts the statistics returned by {@link #getStorageInfo()} from the stored files.
+     * Recounts the statistics returned by {@link #getStorageInfo()} from the stored files. It may run while the
+     * storage is in use: what it can count wrong is limited to the changes made during the recount, and the next
+     * one corrects it.
      */
     void rebuild() throws StorageException;
 

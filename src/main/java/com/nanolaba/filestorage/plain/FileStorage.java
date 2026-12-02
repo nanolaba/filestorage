@@ -6,6 +6,7 @@ import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
+import com.nanolaba.filestorage.util.DayChanges;
 import com.nanolaba.filestorage.util.HashingOutputStream;
 import com.nanolaba.filestorage.util.IdLocks;
 
@@ -25,10 +26,17 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
 /**
@@ -45,9 +53,10 @@ import java.util.regex.Pattern;
  * (the default) the data reaches the disk before the rename and the new name after it, so a power loss can't leave an
  * empty file under the name either; on Windows the new name may then be lost, giving the previous version back.
  * <p>
- * Configure it with the setters and call {@link #init()} before use.
+ * Configure it with the setters and call {@link #init()} before use; {@link #close()} an instance that
+ * {@link #setTrackStatistics tracks statistics}.
  */
-public class FileStorage implements IStorage {
+public class FileStorage implements IStorage, AutoCloseable {
 
     private static final System.Logger LOG = System.getLogger(FileStorage.class.getName());
 
@@ -56,10 +65,23 @@ public class FileStorage implements IStorage {
     private static final boolean WINDOWS = File.separatorChar == '\\';
 
     /**
-     * The temporary files of {@link #save}, of {@link com.nanolaba.filestorage.util.PlainToGzipConverter} and of
-     * {@link StorageLayout#write}.
+     * The temporary files of {@link #save}, of {@link com.nanolaba.filestorage.util.PlainToGzipConverter}, of
+     * {@link StorageLayout#write} and of {@code info.properties}.
      */
-    private static final Pattern TEMPORARY_FILE = Pattern.compile("(-?\\d+\\..+|storage\\.properties\\.[0-9a-z]+)\\.tmp");
+    private static final Pattern TEMPORARY_FILE =
+            Pattern.compile("(-?\\d+\\..+|(storage|info)\\.properties\\.[0-9a-z]+)\\.tmp");
+
+    /**
+     * The directories of the layout: groups of digits, the first one with the minus of a negative id, which is a
+     * directory of its own when the groups are one digit long. Other directories, such as {@code statistics/} or
+     * another storage nested in the root, are not walked.
+     */
+    private static final Pattern LAYOUT_DIRECTORY = Pattern.compile("-?\\d*");
+
+    /**
+     * One walk of the tree at a time for a root, whichever instance runs it.
+     */
+    private static final ConcurrentMap<Path, ReentrantLock> WALKS = new ConcurrentHashMap<>();
 
     /**
      * Unique names for temporary files, cheaper than {@link Files#createTempFile}. Starting from the clock keeps two
@@ -68,8 +90,8 @@ public class FileStorage implements IStorage {
     private static final AtomicLong TEMP_NAMES = new AtomicLong(System.nanoTime());
 
     /**
-     * Makes "read the old size, replace or delete the file, count the change" one step for an id, so concurrent saves
-     * and deletes of the same file keep the statistics exact.
+     * Makes "read the old version, replace or delete the file, count the change" one step for an id, so concurrent
+     * saves and deletes of the same file keep the statistics exact.
      */
     private final IdLocks locks = new IdLocks();
 
@@ -77,7 +99,11 @@ public class FileStorage implements IStorage {
     private int bufferSize = 64 * 1024;
     private boolean syncOnSave = true;
     private boolean createRootDirectory = true;
-    private boolean trackStatistics = true;
+    private boolean trackStatistics;
+    private Clock clock = Clock.systemUTC();
+    private ZoneId statisticsZone = ZoneId.systemDefault();
+    private Duration statisticsFlushInterval = Duration.ofSeconds(5);
+    private LocalTime rebuildTime = LocalTime.of(3, 0);
     private Duration temporaryFileMaxAge = Duration.ofDays(1);
     private volatile boolean directorySyncFailed;
     private volatile FileStorageInfo storageInfo;
@@ -149,23 +175,46 @@ public class FileStorage implements IStorage {
 
     /**
      * Opens the storage in the root directory: creates the directory if it is missing and {@link
-     * #setCreateRootDirectory allowed}, and checks that its files are laid out as this storage is set up (see
-     * {@link StorageLayout}).
+     * #setCreateRootDirectory allowed}, checks that its files are laid out as this storage is set up (see
+     * {@link StorageLayout}) and, if it {@link #setTrackStatistics tracks statistics}, starts counting.
      */
     public void init() throws StorageException {
         if (rootDirectory == null) {
             throw new StorageException("The root directory is not set", null);
         }
-        Path root = Paths.get(rootDirectory).toAbsolutePath();
+        Path root = root();
         if (!Files.isDirectory(root)) {
             if (!createRootDirectory) {
                 throw new StorageException("The root directory of the storage does not exist: " + root, null);
             }
             LOG.log(System.Logger.Level.INFO, "Creating a new storage in " + root);
+            try {
+                Files.createDirectories(root);
+            } catch (IOException e) {
+                throw new StorageException("Can't create the root directory of the storage " + root, e, null);
+            }
         }
-        FileStorageInfo info = createFileStorage();
         checkLayout(root);
+        FileStorageInfo info = new FileStorageInfo(root.normalize(), clock, statisticsZone);
+        if (trackStatistics) {
+            info.startTracking(statisticsFlushInterval, rebuildTime, this::rebuild);
+        }
+        FileStorageInfo previous = storageInfo;
         storageInfo = info;
+        if (previous != null) {
+            previous.close();
+        }
+    }
+
+    /**
+     * Whether the storage only reads its root: then it writes nothing there, not even on {@link #init()}.
+     */
+    boolean readOnly() {
+        return false;
+    }
+
+    private Path root() {
+        return Paths.get(rootDirectory).toAbsolutePath();
     }
 
     private void checkLayout(Path root) throws StorageException {
@@ -207,10 +256,6 @@ public class FileStorage implements IStorage {
         this.createRootDirectory = createRootDirectory;
     }
 
-    protected FileStorageInfo createFileStorage() throws StorageException {
-        return new FileStorageInfo(rootDirectory);
-    }
-
     private FileStorageInfo info() {
         FileStorageInfo info = storageInfo;
         if (info == null) {
@@ -220,18 +265,39 @@ public class FileStorage implements IStorage {
     }
 
     /**
-     * Counts the data files anew and deletes the temporary files of saves cut off by a killed process, those not
-     * written for {@link #setTemporaryFileMaxAge the maximum age}. Run it when nothing else changes the storage: a
-     * file saved or deleted while the tree is walked may be counted wrong.
+     * Walks the tree once: counts every data file on the day of its modification time in the
+     * {@link #setStatisticsZone zone of the statistics} (a time in the future counts today), so the days before the
+     * statistics were kept are restored from the files; deletes the temporary files of saves cut off by a killed
+     * process, those not written for {@link #setTemporaryFileMaxAge the maximum age}; and writes the statistics,
+     * where the counts of the stored files are replaced with what it found and the deletions, which it can't see,
+     * stay. Also without {@link #setTrackStatistics tracking}, as an explicit request.
+     * <p>
+     * It runs while the storage is in use: a file saved during the walk is left to the counters of the instance that
+     * saved it. What it can count wrong is limited to the changes during the walk, deletes of files it has not
+     * reached yet and changes by other instances, and the next walk corrects it. One walk runs at a time for a root.
      */
     @Override
     public void rebuild() throws StorageException {
         FileStorageInfo info = info();
-        String suffix = '.' + datafileExtension;
-        FileTime staleBefore = FileTime.from(Instant.now().minus(temporaryFileMaxAge));
-        long[] countAndSize = new long[2];
+        Path root = root();
+        ReentrantLock walking = WALKS.computeIfAbsent(root.normalize(), key -> new ReentrantLock());
+        walking.lock();
         try {
-            Files.walkFileTree(Paths.get(rootDirectory), new SimpleFileVisitor<>() {
+            walk(info, root);
+        } finally {
+            walking.unlock();
+        }
+    }
+
+    private void walk(FileStorageInfo info, Path root) throws StorageException {
+        String suffix = '.' + datafileExtension;
+        Instant walkStart = info.beginRebuild();
+        FileTime staleBefore = FileTime.from(walkStart.minus(temporaryFileMaxAge));
+        DayChanges measured = new DayChanges();
+        Instant[] earliest = new Instant[1];
+        boolean finished = false;
+        try {
+            Files.walkFileTree(root, new LayoutVisitor(root) {
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
                     String name = file.getFileName().toString();
@@ -239,25 +305,56 @@ public class FileStorage implements IStorage {
                             && attributes.lastModifiedTime().compareTo(staleBefore) < 0) {
                         deleteQuietly(file);
                     } else if (attributes.isRegularFile() && name.endsWith(suffix)) {
-                        countAndSize[0]++;
-                        countAndSize[1] += attributes.size();
+                        Instant modified = attributes.lastModifiedTime().toInstant();
+                        Instant now = clock.instant();
+                        if (modified.isAfter(now)) {
+                            modified = now;
+                        } else if (!modified.isBefore(walkStart)) {
+                            return FileVisitResult.CONTINUE; // saved during the walk: the counters have it
+                        }
+                        measured.saved(LocalDate.ofInstant(modified, statisticsZone), attributes.size());
+                        if (earliest[0] == null || modified.isBefore(earliest[0])) {
+                            earliest[0] = modified;
+                        }
                     }
                     return FileVisitResult.CONTINUE;
                 }
-
-                @Override
-                public FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
-                    // A file deleted while the tree is walked.
-                    if (e instanceof NoSuchFileException) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    throw e;
-                }
             });
+            info.finishRebuild(walkStart, measured, earliest[0]);
+            finished = true;
         } catch (IOException e) {
             throw new StorageException("Can't count the files in " + rootDirectory, e, null);
+        } finally {
+            if (!finished) {
+                info.abortRebuild();
+            }
         }
-        info.reset(countAndSize[0], countAndSize[1]);
+    }
+
+    /**
+     * Walks the directories of the layout and skips a file deleted while the tree is walked.
+     */
+    private static class LayoutVisitor extends SimpleFileVisitor<Path> {
+
+        private final Path root;
+
+        LayoutVisitor(Path root) {
+            this.root = root;
+        }
+
+        @Override
+        public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+            return directory.equals(root) || LAYOUT_DIRECTORY.matcher(directory.getFileName().toString()).matches()
+                    ? FileVisitResult.CONTINUE : FileVisitResult.SKIP_SUBTREE;
+        }
+
+        @Override
+        public FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
+            if (e instanceof NoSuchFileException) {
+                return FileVisitResult.CONTINUE;
+            }
+            throw e;
+        }
     }
 
     @Override
@@ -346,15 +443,15 @@ public class FileStorage implements IStorage {
     }
 
     /**
-     * Walks the tree: the ids come from the names of the data files, and a file whose name does not give back its
-     * own path, such as one of another layout, is skipped.
+     * Walks the directories of the layout: the ids come from the names of the data files, and a file whose name does
+     * not give back its own path, such as one of another layout, is skipped.
      */
     @Override
     public void forEachId(IdAction action) throws StorageException {
-        Path root = Paths.get(rootDirectory).toAbsolutePath();
+        Path root = root();
         String suffix = '.' + datafileExtension;
         try {
-            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            Files.walkFileTree(root, new LayoutVisitor(root) {
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
                     Long id = attributes.isRegularFile() ? idOf(root, file, suffix) : null;
@@ -366,15 +463,6 @@ public class FileStorage implements IStorage {
                         }
                     }
                     return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
-                    // A file deleted while the tree is walked.
-                    if (e instanceof NoSuchFileException) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    throw e;
                 }
             });
         } catch (ActionFailure e) {
@@ -453,15 +541,11 @@ public class FileStorage implements IStorage {
             }
             long length = result.getBytesSaved();
             try {
-                if (trackStatistics) {
+                if (info.tracking()) {
                     locks.withLock(id, () -> {
-                        long previousLength = sizeOrMinusOne(file);
+                        BasicFileAttributes previous = attributesOrNull(file);
                         AtomicMove.replace(temp, file);
-                        if (previousLength < 0) {
-                            updateStatistics(info, 1L, length);
-                        } else {
-                            updateStatistics(info, 0L, length - previousLength);
-                        }
+                        info.saved(length, previous);
                         return null;
                     });
                 } else {
@@ -485,18 +569,6 @@ public class FileStorage implements IStorage {
         }
     }
 
-    /**
-     * The file is saved or deleted by now, so a failure to write the statistics must not fail the operation: the
-     * counts are right in memory and are written with the next change.
-     */
-    private void updateStatistics(FileStorageInfo info, long fileCountDelta, long totalSizeDelta) {
-        try {
-            info.update(fileCountDelta, totalSizeDelta);
-        } catch (StorageException | RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "Can't save the statistics of the storage " + rootDirectory, e);
-        }
-    }
-
     private long copy(InputStream in, OutputStream out) throws IOException {
         byte[] buffer = new byte[bufferSize];
         long total = 0;
@@ -512,6 +584,17 @@ public class FileStorage implements IStorage {
             return Files.size(file);
         } catch (NoSuchFileException e) {
             return -1L;
+        }
+    }
+
+    /**
+     * The size and the date of a file in one system call, or {@code null} if there is no such file.
+     */
+    private static BasicFileAttributes attributesOrNull(Path file) throws IOException {
+        try {
+            return Files.readAttributes(file, BasicFileAttributes.class);
+        } catch (NoSuchFileException e) {
+            return null;
         }
     }
 
@@ -558,14 +641,14 @@ public class FileStorage implements IStorage {
         FileStorageInfo info = info();
         Path file = path(id);
         try {
-            if (!trackStatistics) {
+            if (!info.tracking()) {
                 Files.deleteIfExists(file);
                 return;
             }
             locks.withLock(id, () -> {
-                long length = sizeOrMinusOne(file);
-                if (length >= 0 && Files.deleteIfExists(file)) {
-                    updateStatistics(info, -1L, -length);
+                BasicFileAttributes previous = attributesOrNull(file);
+                if (previous != null && Files.deleteIfExists(file)) {
+                    info.deleted(previous);
                 }
                 return null;
             });
@@ -604,13 +687,79 @@ public class FileStorage implements IStorage {
     }
 
     /**
-     * Whether every save and delete counts the change and writes the counts to {@code info.properties}. On by
-     * default. Off, a save writes only the file and takes no lock, and {@link #getStorageInfo()} gives the counts
-     * of the last {@link #rebuild()}. The counts are statistics in any case: two processes writing to one storage
-     * overwrite each other's, and a killed process loses its last changes.
+     * Whether the storage counts its changes and keeps the history by day (see {@link FileStorageInfo}). Off by
+     * default: a save writes only the file and takes no lock, and {@link #getStorageInfo()} reads what is on the
+     * disk, as an instance with statistics or an explicit {@link #rebuild()} wrote it.
+     * <p>
+     * On, a save or a delete counts the change in memory and a thread of the instance writes the counts every
+     * {@link #setStatisticsFlushInterval flush interval}; instances and processes writing one root add up their
+     * changes. Turn it on only for a long-lived instance that is {@link #close() closed}: each one holds its own
+     * thread. Changes counted after the last write are lost when the process dies; the next walk of the tree corrects
+     * the totals.
      */
     public void setTrackStatistics(boolean trackStatistics) {
         this.trackStatistics = trackStatistics;
+    }
+
+    public Clock getClock() {
+        return clock;
+    }
+
+    /**
+     * The clock that dates the changes and the walks of the statistics; the system clock by default. The files
+     * keep the dates the file system gives them.
+     */
+    public void setClock(Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    public ZoneId getStatisticsZone() {
+        return statisticsZone;
+    }
+
+    /**
+     * The time zone in which the days of the statistics begin and end; the zone of the system by default.
+     */
+    public void setStatisticsZone(ZoneId statisticsZone) {
+        this.statisticsZone = Objects.requireNonNull(statisticsZone, "statisticsZone");
+    }
+
+    public Duration getStatisticsFlushInterval() {
+        return statisticsFlushInterval;
+    }
+
+    /**
+     * How often a storage that tracks statistics writes the changes it counted; 5 seconds by default.
+     */
+    public void setStatisticsFlushInterval(Duration statisticsFlushInterval) {
+        if (statisticsFlushInterval == null || statisticsFlushInterval.compareTo(Duration.ZERO) <= 0) {
+            throw new IllegalArgumentException("The flush interval must be positive: " + statisticsFlushInterval);
+        }
+        this.statisticsFlushInterval = statisticsFlushInterval;
+    }
+
+    public LocalTime getRebuildTime() {
+        return rebuildTime;
+    }
+
+    /**
+     * The time of day, in the {@link #setStatisticsZone zone of the statistics}, at which a storage that tracks
+     * statistics walks its tree; 03:00 by default, {@code null} for no automatic walks.
+     */
+    public void setRebuildTime(LocalTime rebuildTime) {
+        this.rebuildTime = rebuildTime;
+    }
+
+    /**
+     * Stops the thread of the statistics and writes what it counted. The storage goes on saving and deleting files;
+     * what it counts then is lost, and the next walk of the tree corrects the totals. A second call does nothing.
+     */
+    @Override
+    public void close() {
+        FileStorageInfo info = storageInfo;
+        if (info != null) {
+            info.close();
+        }
     }
 
     public Duration getTemporaryFileMaxAge() {
@@ -669,7 +818,7 @@ public class FileStorage implements IStorage {
         if (directorySyncFailed) {
             return;
         }
-        Path root = Paths.get(rootDirectory).toAbsolutePath();
+        Path root = root();
         try {
             forceDirectory(directory);
             if (created) {

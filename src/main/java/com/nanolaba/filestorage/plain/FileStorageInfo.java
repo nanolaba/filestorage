@@ -3,237 +3,537 @@ package com.nanolaba.filestorage.plain;
 import com.nanolaba.filestorage.DayInfo;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.util.DayChanges;
+import com.nanolaba.filestorage.util.DayHistory;
 
-import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
+import java.nio.file.FileStore;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
-import java.nio.file.StandardOpenOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * The file count and the total size of a {@link FileStorage}, kept in {@code info.properties} in its root.
+ * The statistics of a {@link FileStorage}: how many files it holds, how big they are and how that changed day by
+ * day. They are kept in {@code <root>/statistics/} (see {@link StatisticsFiles}), the totals also in
+ * {@code <root>/info.properties}, which versions without the history read.
  * <p>
- * The counts are saved on every change. They are statistics: {@link FileStorage#rebuild()} recounts them from the
- * files, and a damaged file reads as zero counts.
- * They stay exact only while one {@code FileStorageInfo} changes the directory: two processes writing to the same
- * storage overwrite each other's counts.
+ * Without tracking every method reads what is on the disk, as a tracking instance or an explicit
+ * {@link FileStorage#rebuild()} wrote it. With tracking a save or a delete only changes counters in memory; a daemon
+ * thread adds them to the files every flush interval under the lock of the statistics, which every instance and
+ * process writing the root takes, so their changes add up. The methods of {@link IStorageInfo} include the changes
+ * not yet written. A walk of the tree replaces the counts of the stored versions with what it measured plus what
+ * changed while it walked, and keeps the removals, which it can't see.
  */
-public class FileStorageInfo implements IStorageInfo {
+public class FileStorageInfo implements IStorageInfo, AutoCloseable {
 
     public static final String PROPERTY_FILE_COUNT = "size";
     public static final String PROPERTY_TOTAL_SIZE = "totalsize";
     public static final String PROPERTY_LAST_UPDATE = "lastUpdate";
 
-    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss");
+    private static final System.Logger LOG = System.getLogger(FileStorageInfo.class.getName());
 
-    private final File root;
-    private final File propertiesFile;
+    private static final Duration VOLUME_INTERVAL = Duration.ofHours(1);
 
-    private String filename = "info.properties";
+    /**
+     * The walk of the storage, for the walks the statistics schedule.
+     */
+    interface Rebuilder {
+        void rebuild() throws StorageException;
+    }
 
-    // Guarded by this. The version counts the changes.
-    private long fileCount;
-    private long totalSize;
-    private String lastUpdate;
-    private long version;
+    private final Path root;
+    private final Clock clock;
+    private final ZoneId zone;
+    private final StatisticsFiles files;
 
-    // Only the thread that set the flag writes the file.
-    private final AtomicBoolean writing = new AtomicBoolean();
-    private volatile long savedVersion;
+    /**
+     * Saves and deletes wait for this lock, so it is held only to change or copy the counters, never for I/O. It is
+     * taken last: under an id lock or the lock of the statistics, never the other way round.
+     */
+    private final Object counters = new Object();
+    // Guarded by counters. The changes not yet written, those a write has taken and not finished, and the changes
+    // since the walk began, while one runs.
+    private DayChanges pending = new DayChanges();
+    private DayChanges inFlight;
+    private DayChanges sinceWalk;
+    // Guarded by counters. What this instance knows the files to hold: read at the start, then what it wrote or, when
+    // another instance wrote, read again. Replaced, never changed, so a reader uses it outside the lock; after the
+    // start it is replaced only under the lock of the statistics too.
+    private StoredStatistics stored;
 
-    public FileStorageInfo(String rootDirectory) throws StorageException {
-        root = new File(rootDirectory);
-        propertiesFile = new File(new File(rootDirectory + '/' + filename).getAbsolutePath());
+    private volatile boolean tracking;
+    private volatile Instant lastVolume;
+    private volatile boolean flushFailing;
+    private volatile ScheduledThreadPoolExecutor executor;
+    private final AtomicBoolean closed = new AtomicBoolean();
+    // When and how the statistics walk the storage by themselves.
+    private volatile LocalTime rebuildTime;
+    private volatile Rebuilder rebuilder;
 
+    /**
+     * The statistics without tracking: read from the disk on every call. Does no I/O itself.
+     */
+    FileStorageInfo(Path root, Clock clock, ZoneId zone) {
+        this.root = root;
+        this.clock = clock;
+        this.zone = zone;
+        this.files = new StatisticsFiles(root);
+    }
+
+    /**
+     * Starts counting the changes: reads the statistics, or begins new ones in memory, and starts the thread that
+     * writes them every {@code flushInterval}, the first time one interval from now. Writes nothing itself; a
+     * failure to read is logged and the changes are counted from zero.
+     */
+    void startTracking(Duration flushInterval, LocalTime rebuildTime, Rebuilder rebuilder) {
+        this.rebuildTime = rebuildTime;
+        this.rebuilder = rebuilder;
+        StoredStatistics loaded;
         try {
-            Files.createDirectories(propertiesFile.toPath().getParent());
-            Properties properties = new Properties();
-            try (InputStream in = Files.newInputStream(propertiesFile.toPath())) {
-                properties.load(in);
-            } catch (NoSuchFileException e) {
-                // A new storage.
+            StoredStatistics read = files.read(zone);
+            loaded = read != null ? withTracking(read, clock.instant())
+                    : fresh(clock.instant(), files.readInfoProperties());
+        } catch (IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "Can't read the statistics of the storage in " + root
+                    + "; the changes are counted from now on", e);
+            loaded = fresh(clock.instant(), null);
+        }
+        synchronized (counters) {
+            stored = loaded;
+        }
+        tracking = true;
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, task -> {
+            Thread thread = new Thread(task, "filestorage-statistics " + root);
+            thread.setDaemon(true);
+            return thread;
+        });
+        scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        long interval = flushInterval.toNanos();
+        scheduler.scheduleWithFixedDelay(this::flush, interval, interval, TimeUnit.NANOSECONDS);
+        executor = scheduler;
+    }
+
+    boolean tracking() {
+        return tracking;
+    }
+
+    /**
+     * Counts a saved version of {@code bytes} bytes, replacing the one whose attributes are {@code previous}, if
+     * there was one. Memory only.
+     */
+    void saved(long bytes, BasicFileAttributes previous) {
+        LocalDate today = today();
+        LocalDate versionDay = previous == null ? null : versionDay(previous, today);
+        synchronized (counters) {
+            pending.saved(today, bytes);
+            if (sinceWalk != null) {
+                sinceWalk.saved(today, bytes);
             }
-            fileCount = parse(properties.getProperty(PROPERTY_FILE_COUNT));
-            totalSize = parse(properties.getProperty(PROPERTY_TOTAL_SIZE));
-            lastUpdate = properties.getProperty(PROPERTY_LAST_UPDATE);
-        } catch (IOException e) {
-            throw new StorageException(e, null);
+            if (previous != null) {
+                pending.removed(today, versionDay, previous.size());
+                if (sinceWalk != null) {
+                    sinceWalk.removed(today, versionDay, previous.size());
+                }
+            }
         }
     }
 
     /**
-     * A damaged count is not worth failing the storage for: it is zero until the next rebuild.
+     * Counts a deleted version, whose attributes are {@code previous}. Memory only.
      */
-    private static long parse(String value) {
-        try {
-            return value == null ? 0L : Long.parseLong(value.trim());
-        } catch (NumberFormatException e) {
-            return 0L;
+    void deleted(BasicFileAttributes previous) {
+        LocalDate today = today();
+        LocalDate versionDay = versionDay(previous, today);
+        synchronized (counters) {
+            pending.removed(today, versionDay, previous.size());
+            if (sinceWalk != null) {
+                sinceWalk.removed(today, versionDay, previous.size());
+            }
         }
     }
 
+    /**
+     * The day of a version is the day of its modification time, but not later than today: a file from the future,
+     * like one copied from a machine with its clock ahead, was counted today.
+     */
+    private LocalDate versionDay(BasicFileAttributes attributes, LocalDate today) {
+        try {
+            LocalDate day = LocalDate.ofInstant(attributes.lastModifiedTime().toInstant(), zone);
+            return day.isAfter(today) ? today : day;
+        } catch (DateTimeException e) {
+            return today;
+        }
+    }
+
+    /**
+     * Begins a walk: from now on the changes are also counted for the walk. Returns its start.
+     */
+    Instant beginRebuild() {
+        synchronized (counters) {
+            sinceWalk = new DayChanges();
+            return clock.instant();
+        }
+    }
+
+    /**
+     * Ends a walk that began at {@code walkStart}, measured the stored versions by day and found {@code earliest}
+     * the earliest date of a file ({@code null} if there were none): the counts of the stored versions become what
+     * it measured plus what changed since it began, and all the files are written.
+     */
+    void finishRebuild(Instant walkStart, DayChanges measured, Instant earliest) throws StorageException {
+        try {
+            files.locked(() -> {
+                Instant now = clock.instant();
+                LocalDate today = LocalDate.ofInstant(now, zone);
+                DayChanges walk;
+                DayChanges taken;
+                // At once: a change in one set and not in the other would be counted twice or lost.
+                synchronized (counters) {
+                    walk = sinceWalk != null ? sinceWalk : new DayChanges();
+                    sinceWalk = null;
+                    taken = take();
+                }
+                StoredStatistics written = null;
+                try {
+                    StoredStatistics next = copyOf(current());
+                    // The kept versions of the changes are measured; their removals are not.
+                    next.history.apply(taken);
+                    next.history.replaceKept(measured, walk);
+                    if (earliest != null) {
+                        next.history.lowerCreated(earliest);
+                    }
+                    next.lastRebuild = walkStart;
+                    next.lastFlush = now;
+                    files.deleteTemporaryFiles();
+                    files.write(next, allYears(next.history, today), today);
+                    written = next;
+                } finally {
+                    settle(taken, written);
+                }
+                return null;
+            });
+        } catch (IOException e) {
+            throw new StorageException("Can't write the statistics of the storage in " + root, e, null);
+        }
+    }
+
+    /**
+     * Ends a walk that failed.
+     */
+    void abortRebuild() {
+        synchronized (counters) {
+            sinceWalk = null;
+        }
+    }
+
+    /**
+     * Writes the changes counted since the last write and, on a new day or an hour after the last one, a measure of
+     * the volume.
+     * Never throws: if the files can't be written, the changes wait for the next flush and a warning is logged, once
+     * for a series of failures.
+     */
+    void flush() {
+        if (!tracking) {
+            return;
+        }
+        boolean volumeDue = volumeDue(clock.instant());
+        synchronized (counters) {
+            if (pending.isEmpty() && !volumeDue) {
+                return;
+            }
+        }
+        try {
+            files.locked(() -> {
+                writeChanges();
+                return null;
+            });
+            flushFailing = false;
+        } catch (IOException | RuntimeException e) {
+            if (!flushFailing) {
+                flushFailing = true;
+                LOG.log(System.Logger.Level.WARNING, "Can't write the statistics of the storage in " + root
+                        + "; the changes are kept in memory for the next attempt", e);
+            } else {
+                LOG.log(System.Logger.Level.DEBUG, "Still can't write the statistics of the storage in " + root, e);
+            }
+        }
+    }
+
+    /**
+     * Under the lock of the statistics. The changes are taken only now, after the lock: a walk that ends meanwhile
+     * takes them itself, so a change is never added both by the walk and on top of it.
+     */
+    private void writeChanges() throws IOException {
+        Instant now = clock.instant();
+        LocalDate today = LocalDate.ofInstant(now, zone);
+        DayChanges volume = volumeDue(now) ? measureVolume(today) : new DayChanges();
+        DayChanges taken = take();
+        StoredStatistics written = null;
+        try {
+            if (!taken.isEmpty() || !volume.isEmpty()) {
+                StoredStatistics next = copyOf(current());
+                next.history.apply(taken);
+                next.history.apply(volume);
+                next.lastFlush = now;
+                files.write(next, years(today, taken, volume), today);
+                written = next;
+            }
+        } finally {
+            settle(taken, written);
+        }
+        if (!volume.isEmpty()) {
+            lastVolume = now;
+        }
+    }
+
+    private boolean volumeDue(Instant now) {
+        Instant last = lastVolume;
+        return last == null || !LocalDate.ofInstant(last, zone).equals(LocalDate.ofInstant(now, zone))
+                || !now.isBefore(last.plus(VOLUME_INTERVAL));
+    }
+
+    private DayChanges measureVolume(LocalDate today) {
+        DayChanges volume = new DayChanges();
+        try {
+            FileStore store = Files.getFileStore(root);
+            volume.volume(today, store.getTotalSpace(), store.getUsableSpace());
+        } catch (IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.DEBUG, "Can't measure the volume of the storage in " + root, e);
+        }
+        return volume;
+    }
+
+    /**
+     * Takes the changes not yet written for a write, which ends with {@link #settle}.
+     */
+    private DayChanges take() {
+        synchronized (counters) {
+            DayChanges taken = pending;
+            pending = new DayChanges();
+            inFlight = taken;
+            return taken;
+        }
+    }
+
+    /**
+     * Ends a write: what was written becomes what the files hold; if nothing was, the changes go back to wait for
+     * the next write.
+     */
+    private void settle(DayChanges taken, StoredStatistics written) {
+        synchronized (counters) {
+            inFlight = null;
+            if (written != null) {
+                stored = written;
+            } else if (!taken.isEmpty()) {
+                DayChanges all = new DayChanges();
+                all.addAll(taken);
+                all.addAll(pending);
+                pending = all;
+            }
+        }
+    }
+
+    /**
+     * What the files hold, under the lock of the statistics. Tracking, the files are read again only if another
+     * instance has written them since; what that one wrote wins, but for an earlier creation time and the start of
+     * the tracking, if it had none.
+     */
+    private StoredStatistics current() throws IOException {
+        if (!tracking) {
+            StoredStatistics read = files.read(zone);
+            return read != null ? read : fresh(null, files.readInfoProperties());
+        }
+        StoredStatistics own;
+        synchronized (counters) {
+            own = stored;
+        }
+        if (files.generation() == own.generation) {
+            return own;
+        }
+        StoredStatistics read = files.read(zone);
+        if (read == null) {
+            return own;
+        }
+        read.history.lowerCreated(own.history.created());
+        return withTracking(read, own.trackingSince);
+    }
+
+    /**
+     * The statistics of a storage that has none yet, created at the earlier of the creation of the root and now;
+     * {@code opening} holds the totals of {@code info.properties}, if any.
+     */
+    private StoredStatistics fresh(Instant trackingSince, long[] opening) {
+        Instant now = clock.instant();
+        Instant created = now;
+        try {
+            Instant rootCreated = Files.readAttributes(root, BasicFileAttributes.class).creationTime().toInstant();
+            if (rootCreated.isBefore(now)) {
+                created = rootCreated;
+            }
+        } catch (IOException e) {
+            // The root is there, since init() checked it; without its time the storage begins now.
+        }
+        StoredStatistics fresh = new StoredStatistics();
+        fresh.generation = -1; // what StatisticsFiles.generation() gives for no files
+        fresh.trackingSince = trackingSince;
+        fresh.history = new DayHistory(created, firstExactDay(trackingSince), zone);
+        if (opening != null) {
+            fresh.history.setOpening(opening[0], opening[1]);
+        }
+        return fresh;
+    }
+
+    /**
+     * Statistics written by a walk without tracking have no start of the tracking: it is {@code since} then.
+     */
+    private StoredStatistics withTracking(StoredStatistics statistics, Instant since) {
+        if (statistics.trackingSince == null) {
+            DayHistory history = statistics.history;
+            DayHistory rebased = new DayHistory(history.created(), firstExactDay(since), zone);
+            history.days().forEach(rebased::put);
+            rebased.setOpening(history.openingFiles(), history.openingBytes());
+            statistics.trackingSince = since;
+            statistics.history = rebased;
+        }
+        return statistics;
+    }
+
+    /**
+     * The day the tracking began knows only the changes after its start, so the first exact day is the next one.
+     */
+    private LocalDate firstExactDay(Instant trackingSince) {
+        return trackingSince == null ? null : LocalDate.ofInstant(trackingSince, zone).plusDays(1);
+    }
+
+    private static StoredStatistics copyOf(StoredStatistics statistics) {
+        StoredStatistics copy = new StoredStatistics();
+        copy.history = statistics.history.copy();
+        copy.trackingSince = statistics.trackingSince;
+        copy.lastRebuild = statistics.lastRebuild;
+        copy.lastFlush = statistics.lastFlush;
+        copy.generation = statistics.generation;
+        copy.infoFiles = statistics.infoFiles;
+        copy.infoBytes = statistics.infoBytes;
+        copy.damaged = statistics.damaged;
+        return copy;
+    }
+
+    /**
+     * The years of the changes and the current one: the files a flush rewrites.
+     */
+    private static Set<Integer> years(LocalDate today, DayChanges... changes) {
+        Set<Integer> years = new TreeSet<>();
+        years.add(today.getYear());
+        for (DayChanges c : changes) {
+            c.days().keySet().forEach(day -> years.add(day.getYear()));
+        }
+        return years;
+    }
+
+    /**
+     * Every year from the first day of the history to today: the files a walk rewrites.
+     */
+    private static Set<Integer> allYears(DayHistory history, LocalDate today) {
+        LocalDate first = history.created().atZone(history.zone()).toLocalDate();
+        if (!history.days().isEmpty() && history.days().firstKey().isBefore(first)) {
+            first = history.days().firstKey();
+        }
+        Set<Integer> years = new TreeSet<>();
+        years.add(today.getYear());
+        for (int year = first.getYear(); year < today.getYear(); year++) {
+            years.add(year);
+        }
+        return years;
+    }
+
+    private LocalDate today() {
+        return LocalDate.ofInstant(clock.instant(), zone);
+    }
+
+    /**
+     * Stops the thread and writes what is counted. The storage goes on working; what it counts afterwards stays in
+     * memory. A second call does nothing.
+     */
     @Override
-    public synchronized long getFileCount() throws StorageException {
-        return fileCount;
+    public void close() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        ScheduledThreadPoolExecutor scheduler = executor;
+        if (scheduler != null) {
+            scheduler.shutdown();
+        }
+        flush();
+    }
+
+    /**
+     * The statistics with the changes not yet written: from memory while tracking, else read from the disk.
+     */
+    private Snapshot snapshot() throws StorageException {
+        if (tracking) {
+            synchronized (counters) {
+                DayChanges changes = new DayChanges();
+                if (inFlight != null) {
+                    changes.addAll(inFlight);
+                }
+                changes.addAll(pending);
+                return new Snapshot(stored, changes);
+            }
+        }
+        try {
+            StoredStatistics read = files.read(zone);
+            return new Snapshot(read != null ? read : fresh(null, files.readInfoProperties()), new DayChanges());
+        } catch (IOException e) {
+            throw new StorageException("Can't read the statistics of the storage in " + root, e, null);
+        }
+    }
+
+    private record Snapshot(StoredStatistics stored, DayChanges changes) {
     }
 
     @Override
-    public synchronized long getTotalSize() throws StorageException {
-        return totalSize;
-    }
-
-    // A stub until the day history is kept here.
-    @Override
-    public Instant getCreated() {
-        return null;
+    public long getFileCount() throws StorageException {
+        Snapshot snapshot = snapshot();
+        return snapshot.stored().history.files(snapshot.changes());
     }
 
     @Override
-    public Instant getLastRebuild() {
-        return null;
+    public long getTotalSize() throws StorageException {
+        Snapshot snapshot = snapshot();
+        return snapshot.stored().history.bytes(snapshot.changes());
+    }
+
+    @Override
+    public Instant getCreated() throws StorageException {
+        return snapshot().stored().history.created();
+    }
+
+    @Override
+    public Instant getLastRebuild() throws StorageException {
+        return snapshot().stored().lastRebuild;
     }
 
     @Override
     public ZoneId getZone() {
-        return ZoneId.systemDefault();
+        return zone;
     }
 
     @Override
-    public List<DayInfo> getDays(LocalDate from, LocalDate to) {
-        return List.of();
-    }
-
-    public void increaseStorageSize(long size) throws StorageException {
-        update(1L, size);
-    }
-
-    public void decreaseStorageSize(long size) throws StorageException {
-        update(-1L, -size);
-    }
-
-    /**
-     * Adds the deltas to the counts and saves them.
-     */
-    public void update(long fileCountDelta, long totalSizeDelta) throws StorageException {
-        synchronized (this) {
-            fileCount += fileCountDelta;
-            totalSize += totalSizeDelta;
-            version++;
-        }
-        save();
-    }
-
-    /**
-     * Sets the counts and saves them.
-     */
-    public void reset(long fileCount, long totalSize) throws StorageException {
-        synchronized (this) {
-            this.fileCount = fileCount;
-            this.totalSize = totalSize;
-            version++;
-        }
-        save();
-    }
-
-    /**
-     * Sets the counts to zero without saving them.
-     */
-    public synchronized void clearCount() {
-        fileCount = 0L;
-        totalSize = 0L;
-    }
-
-    private synchronized long version() {
-        return version;
-    }
-
-    /**
-     * Writes the latest counts. One thread writes at a time; the others only change the counts in memory, and the
-     * writer writes again when they changed during its write. So concurrent saves don't queue up for the file, and
-     * the last change is always written by someone.
-     */
-    private void save() throws StorageException {
-        while (savedVersion != version() && writing.compareAndSet(false, true)) {
-            try {
-                Properties properties;
-                long writtenVersion;
-                synchronized (this) {
-                    writtenVersion = version;
-                    lastUpdate = DATE_FORMAT.format(LocalDateTime.now());
-                    properties = getProperties();
-                }
-                write(properties);
-                savedVersion = writtenVersion;
-            } finally {
-                writing.set(false);
-            }
-        }
-    }
-
-    /**
-     * Writes over the file in one write of about a hundred bytes and cuts what is left of the old content. It is a
-     * third of the cost of writing a new file and renaming it over the old one, which matters since every save of
-     * the storage writes the counts.
-     */
-    private void write(Properties properties) throws StorageException {
-        try {
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream(128);
-            properties.store(bytes, "");
-            ByteBuffer buffer = ByteBuffer.wrap(bytes.toByteArray());
-            try (FileChannel channel = FileChannel.open(propertiesFile.toPath(),
-                    StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer, buffer.position());
-                }
-                channel.truncate(buffer.limit());
-            }
-        } catch (IOException e) {
-            throw new StorageException(e, null);
-        }
-    }
-
-    public File getRoot() {
-        return root;
-    }
-
-    public File getPropertiesFile() {
-        return propertiesFile;
-    }
-
-    /**
-     * A copy of the counts as they are written to the file.
-     */
-    public synchronized Properties getProperties() {
-        Properties properties = new Properties();
-        properties.setProperty(PROPERTY_FILE_COUNT, String.valueOf(fileCount));
-        properties.setProperty(PROPERTY_TOTAL_SIZE, String.valueOf(totalSize));
-        if (lastUpdate != null) {
-            properties.setProperty(PROPERTY_LAST_UPDATE, lastUpdate);
-        }
-        return properties;
-    }
-
-    public String getFilename() {
-        return filename;
-    }
-
-    /**
-     * @deprecated has no effect: the file is chosen in the constructor.
-     */
-    @Deprecated
-    public void setFilename(String filename) {
-        this.filename = filename;
+    public List<DayInfo> getDays(LocalDate from, LocalDate to) throws StorageException {
+        Snapshot snapshot = snapshot();
+        return snapshot.stored().history.days(from, to, today(), snapshot.changes());
     }
 }
