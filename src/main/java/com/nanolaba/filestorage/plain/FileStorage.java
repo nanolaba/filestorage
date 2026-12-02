@@ -186,7 +186,7 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
         Path root = root();
         if (!Files.isDirectory(root)) {
-            if (!createRootDirectory) {
+            if (readOnly() || !createRootDirectory) {
                 throw new StorageException("The root directory of the storage does not exist: " + root, null);
             }
             LOG.log(System.Logger.Level.INFO, "Creating a new storage in " + root);
@@ -198,7 +198,7 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
         checkLayout(root);
         FileStorageInfo info = new FileStorageInfo(root.normalize(), clock, statisticsZone);
-        if (trackStatistics) {
+        if (trackStatistics && !readOnly()) {
             info.startTracking(statisticsFlushInterval, rebuildTime, rebuildDelayAfterInit, this::rebuildUnlessWalking);
         }
         FileStorageInfo previous = storageInfo;
@@ -237,6 +237,9 @@ public class FileStorage implements IStorage, AutoCloseable {
             }
         } catch (IOException e) {
             throw new StorageException("Can't read the layout of the storage in " + root, e, null);
+        }
+        if (readOnly()) {
+            return;
         }
         try {
             layout.write(root);

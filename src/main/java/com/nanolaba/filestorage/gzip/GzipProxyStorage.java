@@ -30,6 +30,8 @@ import java.util.zip.GZIPOutputStream;
  */
 public class GzipProxyStorage implements IStorage {
 
+    private static final System.Logger LOG = System.getLogger(GzipProxyStorage.class.getName());
+
     /**
      * Saving a file and keeping its size are one step for an id, so a kept size is always the size of the stored
      * version.
@@ -356,6 +358,9 @@ public class GzipProxyStorage implements IStorage {
     private void keepSize(Long id, long size) throws StorageException {
         try {
             filesizeStorage.save(id, new ByteArrayInputStream(String.valueOf(size).getBytes(StandardCharsets.US_ASCII)));
+        } catch (UnsupportedOperationException e) {
+            // A read-only filesize storage: the size is not kept and there is nothing to delete.
+            LOG.log(System.Logger.Level.DEBUG, "The filesize storage is read-only, the size of " + id + " is not kept");
         } catch (StorageException | RuntimeException e) {
             try {
                 filesizeStorage.delete(id);
