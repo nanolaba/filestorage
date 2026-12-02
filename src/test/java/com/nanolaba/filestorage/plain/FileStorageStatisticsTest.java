@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -22,6 +24,7 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -191,6 +194,82 @@ class FileStorageStatisticsTest {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static Instant lastRebuildOnDisk(Path root) throws Exception {
+        return FileStorageTest.fileStorage(root).getStorageInfo().getLastRebuild();
+    }
+
+    private Properties statisticsProperties() throws IOException {
+        Properties properties = new Properties();
+        try (InputStream in = Files.newInputStream(tempDir.resolve("statistics").resolve("statistics.properties"))) {
+            properties.load(in);
+        }
+        return properties;
+    }
+
+    private void writeStatisticsProperties(Properties properties) throws IOException {
+        try (OutputStream out = Files.newOutputStream(tempDir.resolve("statistics").resolve("statistics.properties"))) {
+            properties.store(out, null);
+        }
+    }
+
+    /**
+     * Records in the statistics on the disk the claim of an automatic walk that another process began at the time.
+     */
+    private void claimedElsewhere(Instant at) throws IOException {
+        Properties properties = statisticsProperties();
+        properties.setProperty("walkClaimed", at.toString());
+        writeStatisticsProperties(properties);
+    }
+
+    private interface Action {
+        void run() throws Exception;
+    }
+
+    /**
+     * Runs the action and returns what the loggers of the classes logged meanwhile, instead of printing it.
+     */
+    private static List<LogRecord> logged(Action action, Class<?>... types) throws Exception {
+        List<LogRecord> records = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                records.add(record);
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        List<Logger> loggers = new ArrayList<>();
+        List<Boolean> useParentHandlers = new ArrayList<>();
+        for (Class<?> type : types) {
+            Logger logger = Logger.getLogger(type.getName());
+            loggers.add(logger);
+            useParentHandlers.add(logger.getUseParentHandlers());
+            logger.addHandler(handler);
+            logger.setUseParentHandlers(false);
+        }
+        try {
+            action.run();
+        } finally {
+            for (int i = 0; i < loggers.size(); i++) {
+                loggers.get(i).removeHandler(handler);
+                loggers.get(i).setUseParentHandlers(useParentHandlers.get(i));
+            }
+        }
+        return records;
+    }
+
+    private static List<LogRecord> warnings(List<LogRecord> records, Class<?> type) {
+        return records.stream()
+                .filter(r -> r.getLevel() == Level.WARNING && r.getLoggerName().equals(type.getName()))
+                .collect(Collectors.toList());
     }
 
     /**
@@ -843,13 +922,31 @@ class FileStorageStatisticsTest {
     void automaticRebuildsKeepTwentyHoursApart() {
         Instant now = Instant.parse("2026-12-02T03:00:00Z");
 
-        assertFalse(FileStorageInfo.automaticRebuildAllowed(now.minus(Duration.ofHours(19)), now));
-        assertTrue(FileStorageInfo.automaticRebuildAllowed(now.minus(Duration.ofHours(20)), now));
-        assertTrue(FileStorageInfo.automaticRebuildAllowed(null, now));
-        assertFalse(FileStorageInfo.automaticRebuildAllowed(now.plus(Duration.ofMinutes(5)), now),
-                "claimed by a process with its clock a little ahead");
-        assertTrue(FileStorageInfo.automaticRebuildAllowed(now.plus(Duration.ofDays(365)), now),
+        assertFalse(FileStorageInfo.automaticRebuildAllowed(now.minus(Duration.ofHours(19)), null, now));
+        assertTrue(FileStorageInfo.automaticRebuildAllowed(now.minus(Duration.ofHours(20)), null, now));
+        assertTrue(FileStorageInfo.automaticRebuildAllowed(null, null, now));
+        assertFalse(FileStorageInfo.automaticRebuildAllowed(now.plus(Duration.ofMinutes(5)), null, now),
+                "walked by a process with its clock a little ahead");
+        assertTrue(FileStorageInfo.automaticRebuildAllowed(now.plus(Duration.ofDays(365)), null, now),
                 "dated by a clock a year ahead");
+    }
+
+    @Test
+    void anAutomaticWalkWaitsForTheClaimOfAnotherForSixHours() {
+        Instant now = Instant.parse("2026-12-02T03:00:00Z");
+        Instant lastWeek = now.minus(Duration.ofDays(7));
+
+        assertFalse(FileStorageInfo.automaticRebuildAllowed(null, now.minus(Duration.ofHours(5)), now),
+                "a walk under way elsewhere");
+        assertFalse(FileStorageInfo.automaticRebuildAllowed(lastWeek, now.minus(Duration.ofHours(5)), now));
+        assertFalse(FileStorageInfo.automaticRebuildAllowed(lastWeek, now.plus(Duration.ofMinutes(5)), now),
+                "claimed by a process with its clock a little ahead");
+        assertTrue(FileStorageInfo.automaticRebuildAllowed(lastWeek, now.minus(Duration.ofHours(6)), now),
+                "the claim of a walk killed six hours ago has expired");
+        assertTrue(FileStorageInfo.automaticRebuildAllowed(null, now.plus(Duration.ofDays(365)), now),
+                "claimed by a clock a year ahead");
+        assertFalse(FileStorageInfo.automaticRebuildAllowed(now.minus(Duration.ofHours(1)),
+                now.minus(Duration.ofHours(10)), now), "an expired claim doesn't lift the gap after a walk");
     }
 
     @Test
@@ -965,6 +1062,113 @@ class FileStorageStatisticsTest {
     }
 
     /**
+     * A redeploy stops the first walk after an upgrade: it is not taken for a walk done, so the next start walks after
+     * its delay, and only a finished walk sets the time of the last one.
+     */
+    @Test
+    void aWalkStoppedByCloseIsCaughtUpByTheNextStart() throws Exception {
+        GateClock clock = new GateClock();
+        Instant modified = clock.instant().minus(DAY.multipliedBy(3));
+        LocalDate day1 = LocalDate.ofInstant(modified, ZoneOffset.UTC);
+        write(tempDir.resolve("1.dt"), "1", modified);
+        write(tempDir.resolve("2.dt"), "22", modified);
+        FileStorage storage = walking(tempDir, clock, Duration.ZERO);
+        Thread closer = new Thread(storage::close, "closer");
+        try {
+            clock.awaitHeldWalk();
+            assertNull(info(storage).getLastRebuild(), "a walk under way is not a walk done");
+            closer.start();
+            waitUntil(() -> closer.getState() == Thread.State.TIMED_WAITING, "close() waits for the walk");
+        } finally {
+            clock.release();
+        }
+        closer.join(10_000);
+        assertFalse(closer.isAlive(), "close() has returned");
+
+        assertNull(lastRebuildOnDisk(tempDir), "the stopped walk is not the last walk");
+        assertFalse(statisticsProperties().containsKey("walkClaimed"), "the stopped walk has withdrawn its claim");
+
+        TestClock restart = new TestClock(clock.instant(), ZoneOffset.UTC);
+        try (FileStorage restarted = walking(tempDir, restart, Duration.ZERO)) {
+            waitUntil(() -> reaches(restarted, day1), "the walk after the restart restores " + day1);
+
+            assertEquals(restart.instant(), info(restarted).getLastRebuild(), "the finished walk is the last one");
+            assertEquals(3L, info(restarted).getTotalSize());
+        }
+        assertEquals(restart.instant(), lastRebuildOnDisk(tempDir));
+        assertFalse(statisticsProperties().containsKey("walkClaimed"), "the finished walk has withdrawn its claim");
+    }
+
+    /**
+     * A walk that fails, as on a directory it can't read, leaves the last walk as it was and withdraws its claim.
+     */
+    @Test
+    void aFailedWalkIsNotTakenForADoneOne() throws Exception {
+        CountDownLatch failed = new CountDownLatch(1);
+        List<LogRecord> records = logged(() -> {
+            try (FileStorageInfo info = new FileStorageInfo(tempDir.toAbsolutePath().normalize(), noon(),
+                    ZoneOffset.UTC)) {
+                info.startTracking(Duration.ofHours(1), LocalTime.of(3, 0), Duration.ZERO, walked -> {
+                    failed.countDown();
+                    throw new StorageException("Can't count the files", null);
+                });
+                assertTrue(failed.await(5, TimeUnit.SECONDS), "the walk after the start fails");
+
+                assertNull(info.getLastRebuild());
+            }
+        }, FileStorageInfo.class);
+
+        assertNull(lastRebuildOnDisk(tempDir), "the failed walk is not the last walk");
+        assertFalse(statisticsProperties().containsKey("walkClaimed"), "the failed walk has withdrawn its claim");
+        assertEquals(1, warnings(records, FileStorageInfo.class).size(), records.toString());
+    }
+
+    /**
+     * Another process has begun an automatic walk an hour ago and is still walking: this one waits for it.
+     */
+    @Test
+    void aFreshClaimOfAnotherProcessHoldsTheWalkBack() throws Exception {
+        TestClock clock = noon();
+        try (FileStorage first = tracked(tempDir, clock)) {
+            saveAt(first, 1, "1", clock);
+        }
+        Instant claimed = clock.instant().minus(Duration.ofHours(1));
+        claimedElsewhere(claimed);
+
+        try (FileStorage storage = walking(tempDir, clock, Duration.ZERO)) {
+            Thread.sleep(1000); // the time a walk it should not start would have
+            assertNull(info(storage).getLastRebuild());
+        }
+        assertNull(lastRebuildOnDisk(tempDir));
+        assertEquals(claimed.toString(), statisticsProperties().getProperty("walkClaimed"),
+                "the claim of the other walk stays");
+    }
+
+    /**
+     * The claim of a walk whose process was killed six hours ago has expired.
+     */
+    @Test
+    void anOldClaimDoesNotHoldTheWalkBack() throws Exception {
+        TestClock clock = noon();
+        try (FileStorage first = tracked(tempDir, clock)) {
+            saveAt(first, 1, "1", clock);
+        }
+        claimedElsewhere(clock.instant().minus(Duration.ofHours(6)));
+
+        try (FileStorage storage = walking(tempDir, clock, Duration.ZERO)) {
+            waitUntil(() -> {
+                try {
+                    return info(storage).getLastRebuild() != null;
+                } catch (StorageException e) {
+                    throw new IllegalStateException(e);
+                }
+            }, "the walk after init() runs");
+        }
+        assertEquals(clock.instant(), lastRebuildOnDisk(tempDir));
+        assertFalse(statisticsProperties().containsKey("walkClaimed"));
+    }
+
+    /**
      * An automatic walk runs on a thread of its own: the changes are flushed while it walks.
      */
     @Test
@@ -998,26 +1202,7 @@ class FileStorageStatisticsTest {
         try (FileStorage first = tracked(tempDir, Clock.systemUTC())) {
             first.save(1L, bytes("1"));
         }
-        List<LogRecord> records = new CopyOnWriteArrayList<>();
-        Handler handler = new Handler() {
-            @Override
-            public void publish(LogRecord record) {
-                records.add(record);
-            }
-
-            @Override
-            public void flush() {
-            }
-
-            @Override
-            public void close() {
-            }
-        };
-        Logger logger = Logger.getLogger(FileStorageInfo.class.getName());
-        boolean useParentHandlers = logger.getUseParentHandlers();
-        logger.addHandler(handler);
-        logger.setUseParentHandlers(false);
-        try {
+        List<LogRecord> records = logged(() -> {
             FileStorage storage = new FileStorage();
             storage.setRootDirectory(tempDir.toString());
             storage.setTrackStatistics(true);
@@ -1027,10 +1212,7 @@ class FileStorageStatisticsTest {
             storage.close();
 
             assertEquals(1L, info(storage).getFileCount());
-        } finally {
-            logger.removeHandler(handler);
-            logger.setUseParentHandlers(useParentHandlers);
-        }
+        }, FileStorageInfo.class);
         assertTrue(records.stream().anyMatch(r -> r.getLevel() == Level.WARNING
                         && r.getMessage().contains("zone Z") && r.getMessage().contains("Europe/Berlin")),
                 () -> records.stream().map(LogRecord::getMessage).collect(Collectors.toList()).toString());

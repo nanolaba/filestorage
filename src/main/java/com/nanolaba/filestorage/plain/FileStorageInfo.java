@@ -75,6 +75,12 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     private static final Duration REBUILD_GAP = Duration.ofHours(20);
 
     /**
+     * How long the claim of an automatic walk holds back the automatic walks of other instances and processes: a
+     * claim older than that is of a walk whose process died, as one killed or out of memory, and is ignored.
+     */
+    private static final Duration CLAIM_EXPIRY = Duration.ofHours(6);
+
+    /**
      * The walk of the storage, for the walks the statistics schedule.
      */
     interface Rebuilder {
@@ -207,10 +213,11 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     }
 
     /**
-     * Whether a storage that starts tracking has missed a walk: it has no statistics or never was walked, its last
-     * walk is more than a day away (a walk dated ahead was dated by a clock set wrong), something in the files was not
-     * understood, or {@code info.properties} holds other totals than the statistics last wrote there, so a version
-     * without them has written the root since.
+     * Whether a storage that starts tracking has missed a walk: it has no statistics or never finished a walk, its
+     * last finished walk is more than a day away (a walk dated ahead was dated by a clock set wrong), something in the
+     * files was not understood, or {@code info.properties} holds other totals than the statistics last wrote there,
+     * so a version without them has written the root since. A walk under way elsewhere is not seen here: the walk
+     * after the start then gives way to it, see {@link #automaticRebuildAllowed}.
      */
     static boolean rebuildNeededAfterInit(StoredStatistics stored, long[] infoProperties, Instant now) {
         if (stored == null || stored.lastRebuild == null || stored.damaged
@@ -222,11 +229,16 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     }
 
     /**
-     * Whether an automatic walk may run, the last one of the root having begun at {@code lastRebuild}: if there was
-     * none or it is {@link #REBUILD_GAP} away. A walk dated that far ahead was dated by a clock set wrong.
+     * Whether an automatic walk may run, the last finished walk of the root having begun at {@code lastRebuild} and
+     * the last automatic one having claimed the root at {@code walkClaimed}: if the walk is {@link #REBUILD_GAP} away
+     * and the claim {@link #CLAIM_EXPIRY} away, or there is none. A time that far ahead was dated by a clock set wrong.
      */
-    static boolean automaticRebuildAllowed(Instant lastRebuild, Instant now) {
-        return lastRebuild == null || Duration.between(lastRebuild, now).abs().compareTo(REBUILD_GAP) >= 0;
+    static boolean automaticRebuildAllowed(Instant lastRebuild, Instant walkClaimed, Instant now) {
+        return !within(lastRebuild, REBUILD_GAP, now) && !within(walkClaimed, CLAIM_EXPIRY, now);
+    }
+
+    private static boolean within(Instant time, Duration span, Instant now) {
+        return time != null && Duration.between(time, now).abs().compareTo(span) < 0;
     }
 
     /**
@@ -250,42 +262,80 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     /**
      * A walk of the schedule or after the start, run by the thread of the walks. At most one runs in
      * {@link #REBUILD_GAP} for a root, whichever instance or process runs it: under the lock of the statistics it
-     * reads when the last walk began and, if that is far enough, records its own start before it walks, so the others
-     * skip theirs. The walk itself is skipped if another walk of the root runs in this process, and stops without
-     * writing once these statistics are closed. Never throws: a failure is logged.
+     * reads when the last finished walk began and whether another automatic walk has claimed the root; if it may run,
+     * it records its own claim before it walks, so the others skip theirs, and withdraws it when the walk ends. A
+     * walk that is stopped or fails thus leaves the last walk as it was, and the next start catches up. The walk
+     * itself is skipped if another walk of the root runs in this process, and stops without writing once these
+     * statistics are closed. Never throws: a failure is logged.
      */
     private void automaticRebuild() {
         if (closed.get()) {
             return;
         }
+        Instant claim = null;
         try {
-            if (claimRebuild() && !rebuilder.rebuildUnlessWalking(this)) {
+            claim = claimRebuild();
+            if (claim != null && !rebuilder.rebuildUnlessWalking(this)) {
                 LOG.log(System.Logger.Level.DEBUG, "Another walk of the storage in " + root
                         + " is running; the automatic one is skipped");
             }
         } catch (IOException | StorageException | RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "The automatic walk of the storage in " + root + " failed", e);
+        } finally {
+            if (claim != null) {
+                withdrawClaim(claim);
+            }
         }
     }
 
     /**
-     * Under the lock of the statistics: if an automatic walk may run, records a walk beginning now and returns true.
+     * Under the lock of the statistics: if an automatic walk may run, records its claim of the root and returns the
+     * time of the claim, else null.
      */
-    private boolean claimRebuild() throws IOException {
+    private Instant claimRebuild() throws IOException {
         return files.locked(() -> {
             Instant now = clock.instant();
             StoredStatistics next = copyOf(current());
-            if (!automaticRebuildAllowed(next.lastRebuild, now)) {
-                return false;
+            if (!automaticRebuildAllowed(next.lastRebuild, next.walkClaimed, now)) {
+                return null;
             }
-            next.lastRebuild = now;
-            LocalDate today = LocalDate.ofInstant(now, zone);
-            files.write(next, years(today), today);
-            synchronized (counters) {
-                stored = next;
-            }
-            return true;
+            next.walkClaimed = now;
+            writeBookkeeping(next, now);
+            return now;
         });
+    }
+
+    /**
+     * Under the lock of the statistics: removes the claim made at {@code claim} by an automatic walk that has ended,
+     * whether it finished or not, unless another walk has claimed the root since. Never throws: if the claim stays,
+     * the automatic walks wait for it to expire.
+     */
+    private void withdrawClaim(Instant claim) {
+        try {
+            files.locked(() -> {
+                StoredStatistics next = copyOf(current());
+                if (claim.equals(next.walkClaimed)) {
+                    next.walkClaimed = null;
+                    writeBookkeeping(next, clock.instant());
+                }
+                return null;
+            });
+        } catch (IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "Can't withdraw the claim of the walk of the storage in " + root
+                    + "; the automatic walks wait " + CLAIM_EXPIRY.toHours() + " hours for it to expire", e);
+        }
+    }
+
+    /**
+     * Under the lock of the statistics: writes what the files hold with the bookkeeping of {@code next} changed, and
+     * not the changes counted since.
+     */
+    private void writeBookkeeping(StoredStatistics next, Instant now) throws IOException {
+        LocalDate today = LocalDate.ofInstant(now, zone);
+        files.write(next, years(today), today);
+        synchronized (counters) {
+            stored = next;
+        }
     }
 
     /**
@@ -635,6 +685,7 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
         copy.history = statistics.history.copy();
         copy.trackingSince = statistics.trackingSince;
         copy.lastRebuild = statistics.lastRebuild;
+        copy.walkClaimed = statistics.walkClaimed;
         copy.lastFlush = statistics.lastFlush;
         copy.generation = statistics.generation;
         copy.infoFiles = statistics.infoFiles;

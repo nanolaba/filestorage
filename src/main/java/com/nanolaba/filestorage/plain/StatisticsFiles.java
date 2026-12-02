@@ -117,6 +117,7 @@ final class StatisticsFiles {
         }
         stored.trackingSince = instant(properties, "trackingSince", damaged, false);
         stored.lastRebuild = instant(properties, "lastRebuild", damaged, false);
+        stored.walkClaimed = instant(properties, "walkClaimed", damaged, false);
         stored.lastFlush = instant(properties, "lastFlush", damaged, false);
         stored.generation = number(properties, "generation", damaged);
         stored.infoFiles = number(properties, "infoFiles", damaged);
@@ -167,6 +168,9 @@ final class StatisticsFiles {
         }
         if (stored.lastRebuild != null) {
             properties.setProperty("lastRebuild", stored.lastRebuild.toString());
+        }
+        if (stored.walkClaimed != null) {
+            properties.setProperty("walkClaimed", stored.walkClaimed.toString());
         }
         if (stored.lastFlush != null) {
             properties.setProperty("lastFlush", stored.lastFlush.toString());

@@ -14,7 +14,10 @@ final class StoredStatistics {
     DayHistory history;
     /** When the statistics began to be kept; null if they never were. */
     Instant trackingSince;
+    /** When the last finished walk began; null if none did. */
     Instant lastRebuild;
+    /** When an automatic walk under way, or one whose process died, claimed the root; null if none did. */
+    Instant walkClaimed;
     Instant lastFlush;
     /** How many times the files were written; another instance sees by it that it must read them again. */
     long generation;

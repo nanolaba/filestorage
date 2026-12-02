@@ -799,10 +799,12 @@ public class FileStorage implements IStorage, AutoCloseable {
     /**
      * The time of day, in the {@link #setStatisticsZone zone of the statistics}, at which a storage that tracks
      * statistics walks its tree in the background (see {@link #rebuild()}); 03:00 by default. It also walks a minute
-     * after {@link #init()} if it missed a walk: the last one is more than a day old, the statistics are damaged or a
-     * version without them has written the root since. These automatic walks of a root run at most once in 20 hours,
-     * whichever instance or process runs them, and not while another walk of the root runs in this process.
-     * {@code null} for no automatic walks at all.
+     * after {@link #init()} if it missed a walk: the last finished one is more than a day old, the statistics are
+     * damaged or a version without them has written the root since. A walk stopped by {@link #close()} or failed is
+     * not a walk done, so the next start catches up. These automatic walks of a root run at most once in 20 hours,
+     * whichever instance or process runs them, not while another walk of the root runs in this process, and not
+     * within 6 hours of the start of an automatic walk elsewhere that has not ended (after that its process is taken
+     * for dead). {@code null} for no automatic walks at all.
      */
     public void setRebuildTime(LocalTime rebuildTime) {
         this.rebuildTime = rebuildTime;
