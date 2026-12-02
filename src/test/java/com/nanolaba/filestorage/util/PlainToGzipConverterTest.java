@@ -12,6 +12,8 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -124,6 +126,22 @@ public class PlainToGzipConverterTest {
             assertEquals(List.of("1.gz", "123/4.gz", "storage.properties"), files.filter(Files::isRegularFile)
                     .map(p -> root.relativize(p).toString().replace('\\', '/')).sorted().collect(Collectors.toList()));
         }
+    }
+
+    /**
+     * The statistics of a storage date each file by its modification time, so a converted file keeps it.
+     */
+    @Test
+    void convertedFilesKeepTheirModificationTime() throws Exception {
+        fileStorage("dt").save(1L, new ByteArrayInputStream(compressibleText(10_000, 1)));
+        FileTime modified = FileTime.from(Instant.parse("2020-05-01T10:00:00Z"));
+        Files.setLastModifiedTime(root.resolve("1.dt"), modified);
+
+        PlainToGzipConverter converter = new PlainToGzipConverter();
+        converter.setRootFolder(root.toString());
+        converter.startConversion();
+
+        assertEquals(modified, Files.getLastModifiedTime(root.resolve("1.gz")));
     }
 
     private FileStorage fileStorage(String extension) throws Exception {

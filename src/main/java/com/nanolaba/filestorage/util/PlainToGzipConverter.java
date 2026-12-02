@@ -19,7 +19,9 @@ import java.util.zip.Deflater;
  * {@link com.nanolaba.filestorage.gzip.GzipProxyStorage}: gzips every {@code .dt} file under the root into a
  * {@code .gz} file next to it and deletes the original. Afterwards the root is read by a {@code FileStorage} with the
  * data file extension {@code gz}, wrapped in a {@code GzipProxyStorage}; call its {@code rebuild()} to count the new
- * files.
+ * files. Each {@code .gz} file keeps the modification time of its {@code .dt} file, which the statistics of a storage
+ * date the file by. After conversion and {@code rebuild()} the files lying in every day are counted in compressed
+ * bytes, while the {@code gone}/{@code removed} counts of past days stay in uncompressed bytes.
  * <p>
  * Each {@code .gz} file appears whole or not at all, and the original is deleted only after it: a conversion that
  * stopped half way is finished by running it again. Run it while nothing writes to the storage: a file saved again
@@ -164,6 +166,8 @@ public class PlainToGzipConverter {
                 // On the disk before the original is deleted: after a power loss the original may be the only copy.
                 out.getFD().sync();
             }
+            // After the stream is closed, which would otherwise reset it; the rename keeps it.
+            Files.setLastModifiedTime(temp, before.lastModifiedTime());
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temp);
