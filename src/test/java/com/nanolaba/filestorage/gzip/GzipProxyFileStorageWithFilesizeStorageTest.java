@@ -12,6 +12,11 @@ public class GzipProxyFileStorageWithFilesizeStorageTest extends AbstractStorage
     protected FileStorage filesizeStorage;
 
     @Override
+    protected boolean tracksStatistics() {
+        return false; // the original FileStorage keeps no day history yet
+    }
+
+    @Override
     protected GzipProxyStorage createStorage(Path dir) throws Exception {
         filesizeStorage = fileStorage(dir.resolve("sizes"));
 

@@ -42,6 +42,11 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
         return fileStorage(dir);
     }
 
+    @Override
+    protected boolean tracksStatistics() {
+        return false; // until FileStorageInfo keeps the day history
+    }
+
     static FileStorage fileStorage(Path dir) throws Exception {
         FileStorage storage = new FileStorage();
         storage.setRootDirectory(dir.toString());

@@ -1,5 +1,6 @@
 package com.nanolaba.filestorage.plain;
 
+import com.nanolaba.filestorage.DayInfo;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.StorageException;
 
@@ -12,8 +13,12 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -87,6 +92,27 @@ public class FileStorageInfo implements IStorageInfo {
     @Override
     public synchronized long getTotalSize() throws StorageException {
         return totalSize;
+    }
+
+    // A stub until the day history is kept here.
+    @Override
+    public Instant getCreated() {
+        return null;
+    }
+
+    @Override
+    public Instant getLastRebuild() {
+        return null;
+    }
+
+    @Override
+    public ZoneId getZone() {
+        return ZoneId.systemDefault();
+    }
+
+    @Override
+    public List<DayInfo> getDays(LocalDate from, LocalDate to) {
+        return List.of();
     }
 
     public void increaseStorageSize(long size) throws StorageException {

@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -53,6 +54,29 @@ public abstract class AbstractStorageTest<T extends IStorage> {
      */
     protected long maxFileSize() {
         return Long.MAX_VALUE;
+    }
+
+    /**
+     * Whether the storage keeps the history by day; false for one that is set up without statistics.
+     */
+    protected boolean tracksStatistics() {
+        return true;
+    }
+
+    @Test
+    void theDaysAddUpToTheStoredFiles() throws Exception {
+        assumeTrue(tracksStatistics());
+        storage.save(1L, bytes("12345"));
+        storage.save(2L, bytes("123"));
+        storage.save(1L, bytes("12"));
+        storage.delete(2L);
+
+        IStorageInfo info = storage.getStorageInfo();
+        List<DayInfo> days = info.getDays(LocalDate.MIN, LocalDate.MAX);
+        assertEquals(3L, days.stream().mapToLong(DayInfo::addedFiles).sum());
+        assertEquals(2L, days.stream().mapToLong(DayInfo::removedFiles).sum());
+        assertEquals(info.getFileCount(), days.get(days.size() - 1).files());
+        assertEquals(info.getTotalSize(), days.get(days.size() - 1).bytes());
     }
 
     @BeforeEach

@@ -8,6 +8,11 @@ import java.nio.file.Path;
 public class GzipProxyFileStorageTest extends AbstractStorageTest<GzipProxyStorage> {
 
     @Override
+    protected boolean tracksStatistics() {
+        return false; // the original FileStorage keeps no day history yet
+    }
+
+    @Override
     protected GzipProxyStorage createStorage(Path dir) throws Exception {
         GzipProxyStorage storage = new GzipProxyStorage();
         storage.setOriginalStorage(fileStorage(dir.resolve("data")));
