@@ -265,8 +265,8 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
      * reads when the last finished walk began and whether another automatic walk has claimed the root; if it may run,
      * it records its own claim before it walks, so the others skip theirs, and withdraws it when the walk ends. A
      * walk that is stopped or fails thus leaves the last walk as it was, and the next start catches up. The walk
-     * itself is skipped if another walk of the root runs in this process, and stops without writing once these
-     * statistics are closed. Never throws: a failure is logged.
+     * itself is skipped if another walk of the root runs in this process, and stops without writing its counts once
+     * these statistics are closed. Never throws: a failure is logged.
      */
     private void automaticRebuild() {
         if (closed.get()) {
@@ -737,7 +737,7 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
 
     /**
      * Stops the threads and writes what is counted. The jobs still to come are dropped; an automatic walk under way
-     * stops at its next file without writing, and a flush under way ends. Both get {@link #CLOSE_WAIT} together, so
+     * stops at its next file without writing its counts and withdraws its claim, and a flush under way ends. Both get {@link #CLOSE_WAIT} together, so
      * that nothing they do writes after this returns; a thread still busy then, as one waiting for the lock another
      * process holds, is left to end by itself. The storage goes on working; what it counts afterwards stays in memory.
      * A second call does nothing.

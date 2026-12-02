@@ -848,7 +848,8 @@ public class FileStorage implements IStorage, AutoCloseable {
 
     /**
      * Stops the threads of the statistics and writes what they counted: an automatic walk under way stops at its next
-     * file without writing anything, and the walks to come are dropped. It waits a few seconds at most for a thread
+     * file without writing its counts, only withdrawing its claim of the root so that the next start walks, and the
+     * walks to come are dropped. It waits a few seconds at most for a thread
      * still busy. The storage goes on saving and deleting files; what it counts then is lost, and the next walk of
      * the tree corrects the totals. An explicit {@link #rebuild()} still runs. A second call does nothing.
      */
