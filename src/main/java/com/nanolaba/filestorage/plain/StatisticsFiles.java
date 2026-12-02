@@ -32,6 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -230,6 +231,24 @@ final class StatisticsFiles {
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory, "*.tmp")) {
             for (Path entry : entries) {
                 Files.deleteIfExists(entry);
+            }
+        }
+    }
+
+    /**
+     * Deletes the files of the years after {@code year}: a clock that ran ahead left them, and nothing rewrites them
+     * until the clock reaches that year again.
+     */
+    void deleteYearsAfter(int year) throws IOException {
+        if (!Files.isDirectory(directory)) {
+            return;
+        }
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory, "*.csv")) {
+            for (Path entry : entries) {
+                Matcher name = YEAR_FILE.matcher(entry.getFileName().toString());
+                if (name.matches() && Integer.parseInt(name.group(1)) > year) {
+                    Files.deleteIfExists(entry);
+                }
             }
         }
     }

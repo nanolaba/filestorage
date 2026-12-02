@@ -75,6 +75,13 @@ public final class DayHistory {
         days.put(day, record);
     }
 
+    /**
+     * Drops the records of the days after {@code day}, as a clock that ran ahead left them.
+     */
+    public void removeAfter(LocalDate day) {
+        days.tailMap(day, false).clear();
+    }
+
     public void apply(DayChanges changes) {
         changes.days().forEach((day, delta) -> days.merge(day, delta, DayRecord::plus));
     }

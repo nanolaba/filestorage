@@ -276,7 +276,8 @@ public class FileStorage implements IStorage, AutoCloseable {
      * Windows), is taken for no date: such a file counts on the day the storage was created and doesn't move that day
      * back. It also deletes the temporary files of saves cut off by a killed process, those not written for
      * {@link #setTemporaryFileMaxAge the maximum age} by the time of the file system; and writes the statistics, where
-     * the counts of the stored files are replaced with what it found and the deletions, which it can't see, stay.
+     * the counts of the stored files are replaced with what it found and the deletions, which it can't see, stay. The
+     * days after today, which a clock that ran ahead left, are dropped.
      * Also without {@link #setTrackStatistics tracking}, as an explicit request; with it the storage also walks by
      * itself, see {@link #setRebuildTime}.
      * <p>

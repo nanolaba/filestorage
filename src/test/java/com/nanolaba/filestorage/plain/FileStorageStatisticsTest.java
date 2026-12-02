@@ -10,8 +10,13 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
@@ -45,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class FileStorageStatisticsTest {
 
@@ -710,6 +716,84 @@ class FileStorageStatisticsTest {
         List<Integer> years = statisticsYears();
         assertFalse(years.isEmpty());
         assertTrue(years.stream().allMatch(year -> year >= 1990), years.toString());
+    }
+
+    /**
+     * A clock that ran into the next year left a file of that year: the walk takes its versions away, and they don't
+     * come back with the next start.
+     */
+    @Test
+    void theWalkDropsTheYearOfAClockThatRanAhead() throws Exception {
+        TestClock clock = new TestClock(Instant.parse("2028-03-01T12:00:00Z"), ZoneOffset.UTC);
+        try (FileStorage ahead = tracked(tempDir, clock)) {
+            saveAt(ahead, 1, "1", clock);
+        }
+        assertTrue(statisticsYears().contains(2028), statisticsYears().toString());
+        clock.set(Instant.parse("2027-06-01T12:00:00Z"));
+        try (FileStorage storage = tracked(tempDir, clock)) {
+            saveAt(storage, 2, "22", clock);
+            clock.advance(Duration.ofMinutes(1));
+
+            storage.rebuild();
+
+            assertEquals(2L, info(storage).getFileCount());
+        }
+        assertFalse(statisticsYears().contains(2028), statisticsYears().toString());
+
+        try (FileStorage restarted = tracked(tempDir, clock)) {
+            assertEquals(2L, info(restarted).getFileCount());
+            assertEquals(3L, info(restarted).getTotalSize());
+        }
+    }
+
+    /**
+     * A root dated before 1990, as tools that lose dates leave it, doesn't date the history: the storage counts as
+     * created now, as without a time of the root.
+     */
+    @Test
+    void aRootDatedBefore1990CountsAsCreatedNow() throws Exception {
+        FileTime epoch = FileTime.from(Instant.EPOCH);
+        Files.getFileAttributeView(tempDir, BasicFileAttributeView.class).setTimes(epoch, null, epoch);
+        assumeTrue(Files.readAttributes(tempDir, BasicFileAttributes.class).creationTime().toInstant()
+                .isBefore(FileStorageInfo.DATED_SINCE), "the file system keeps the creation time of a directory");
+        TestClock clock = noon();
+        Instant start = clock.instant();
+        try (FileStorage storage = tracked(tempDir, clock)) {
+            assertEquals(start, info(storage).getCreated());
+            saveAt(storage, 1, "1", clock);
+            clock.advance(Duration.ofMinutes(1));
+
+            storage.rebuild();
+
+            assertEquals(start, info(storage).getCreated());
+            assertEquals(1, allDays(storage).size());
+            assertEquals(1L, info(storage).getFileCount());
+        }
+        assertEquals(List.of(LocalDate.ofInstant(start, ZoneOffset.UTC).getYear()), statisticsYears());
+    }
+
+    /**
+     * Another part of this process holds the file lock of the statistics, as through another path to the root: the
+     * JVM refuses a second lock with an unchecked exception, which rebuild() turns into its own; the walk counts
+     * nothing then, and the next one counts as usual.
+     */
+    @Test
+    void aRebuildThatCantWriteTheStatisticsThrowsAStorageException() throws Exception {
+        try (FileStorage storage = tracked(tempDir, Clock.systemUTC())) {
+            storage.save(1L, bytes("1"));
+            info(storage).flush();
+
+            try (FileChannel channel = FileChannel.open(tempDir.resolve("statistics").resolve("statistics.lock"),
+                    StandardOpenOption.WRITE);
+                 FileLock ignored = channel.lock()) {
+                assertThrows(StorageException.class, storage::rebuild);
+            }
+            storage.save(2L, bytes("22"));
+            storage.rebuild();
+
+            assertEquals(2L, info(storage).getFileCount());
+            assertEquals(3L, info(storage).getTotalSize());
+        }
     }
 
     /**

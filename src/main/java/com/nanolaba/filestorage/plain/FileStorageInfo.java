@@ -453,7 +453,9 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     /**
      * Ends a walk that began at {@code walkStart}, measured the stored versions by day and found {@code earliest}
      * the earliest date of a file ({@code null} if there were none): the counts of the stored versions become what
-     * it measured plus what changed since it began, and all the files are written.
+     * it measured plus what changed since it began, and all the files are written. The days after today, which a
+     * clock that ran ahead left, are dropped with the files of their years: the walk has counted their versions
+     * today, and a file of a later year would bring them back with the next start.
      */
     void finishRebuild(Instant walkStart, DayChanges measured, Instant earliest) throws StorageException {
         try {
@@ -477,9 +479,11 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
                     if (earliest != null) {
                         next.history.lowerCreated(earliest);
                     }
+                    next.history.removeAfter(today);
                     next.lastRebuild = walkStart;
                     next.lastFlush = now;
                     files.deleteTemporaryFiles();
+                    files.deleteYearsAfter(today.getYear());
                     files.write(next, allYears(next.history, today), today);
                     written = next;
                 } finally {
@@ -487,7 +491,9 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
                 }
                 return null;
             });
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
+            // Unchecked too, as the OverlappingFileLockException of a lock this process holds through another path:
+            // an explicit rebuild() throws only a StorageException, and the walk is aborted as for any failure.
             throw new StorageException("Can't write the statistics of the storage in " + root, e, null);
         }
     }
@@ -635,14 +641,16 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
 
     /**
      * The statistics of a storage that has none yet, created at the earlier of the creation of the root and now;
-     * {@code opening} holds the totals of {@code info.properties}, if any.
+     * {@code opening} holds the totals of {@code info.properties}, if any. The root is dated by the rule of the
+     * versions, {@link #countedAt}: created before {@link #DATED_SINCE}, it has no date and the storage begins now.
      */
     private StoredStatistics fresh(Instant trackingSince, long[] opening) {
         Instant now = clock.instant();
         Instant created = now;
         try {
-            Instant rootCreated = Files.readAttributes(root, BasicFileAttributes.class).creationTime().toInstant();
-            if (rootCreated.isBefore(now)) {
+            Instant rootCreated = countedAt(
+                    Files.readAttributes(root, BasicFileAttributes.class).creationTime().toInstant(), now);
+            if (rootCreated != null) {
                 created = rootCreated;
             }
         } catch (IOException e) {
