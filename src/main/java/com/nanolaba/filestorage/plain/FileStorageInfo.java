@@ -48,6 +48,11 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     private static final Duration VOLUME_INTERVAL = Duration.ofHours(1);
 
     /**
+     * How long {@link #close()} waits for a job the thread is running.
+     */
+    private static final Duration CLOSE_WAIT = Duration.ofSeconds(5);
+
+    /**
      * The walk of the storage, for the walks the statistics schedule.
      */
     interface Rebuilder {
@@ -464,19 +469,36 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     }
 
     /**
-     * Stops the thread and writes what is counted. The storage goes on working; what it counts afterwards stays in
-     * memory. A second call does nothing.
+     * Stops the thread and writes what is counted. A job the thread is running, such as a flush, gets
+     * {@link #CLOSE_WAIT} to end, so it doesn't write after this returns. The storage goes on working; what it counts
+     * afterwards stays in memory. A second call does nothing.
      */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        boolean interrupted = false;
         ScheduledThreadPoolExecutor scheduler = executor;
         if (scheduler != null) {
             scheduler.shutdown();
+            try {
+                if (!scheduler.awaitTermination(CLOSE_WAIT.toNanos(), TimeUnit.NANOSECONDS)) {
+                    LOG.log(System.Logger.Level.INFO, "The statistics thread of the storage in " + root
+                            + " is still busy after " + CLOSE_WAIT.toSeconds() + " s; it is left to end by itself");
+                }
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
         }
-        flush();
+        try {
+            flush();
+        } finally {
+            // Only after the flush: an interrupted thread can't lock the file of the statistics.
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /**

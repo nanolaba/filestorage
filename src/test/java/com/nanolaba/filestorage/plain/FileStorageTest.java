@@ -465,6 +465,23 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
         assertFalse(Files.exists(temp));
     }
 
+    /**
+     * The clock of the statistics dates only the statistics: set ahead, it must not make a save under way look
+     * abandoned.
+     */
+    @Test
+    void aClockAheadDoesNotDeleteTheTemporaryFilesOfSaves() throws Exception {
+        Path saving = temporaryFile("1.dt.3k2j.tmp", Duration.ofMinutes(10));
+        FileStorage ahead = new FileStorage();
+        ahead.setRootDirectory(tempDir.toString());
+        ahead.setClock(Clock.offset(Clock.systemUTC(), Duration.ofDays(2)));
+        ahead.init();
+
+        ahead.rebuild();
+
+        assertTrue(Files.exists(saving), "a save may still write it");
+    }
+
     private Path temporaryFile(String name, Duration age) throws IOException {
         Path file = tempDir.resolve(name);
         Files.createDirectories(file.getParent());

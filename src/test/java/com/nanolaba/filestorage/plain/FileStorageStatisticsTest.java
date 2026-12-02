@@ -371,6 +371,21 @@ class FileStorageStatisticsTest {
     }
 
     /**
+     * A file system may date a file before the first day a zone has, as near Instant.MIN (not on NTFS, which can't
+     * store such a time): the walk counts it now, as a file from the future, instead of failing.
+     */
+    @Test
+    void aFileWithoutADayCountsNow() {
+        Instant now = Instant.parse("2026-12-02T10:00:00Z");
+        Instant yesterday = now.minus(DAY);
+
+        assertEquals(now, FileStorage.countedAt(Instant.MIN, now, ZoneOffset.UTC));
+        assertEquals(now, FileStorage.countedAt(Instant.MAX, now, ZoneOffset.UTC));
+        assertEquals(now, FileStorage.countedAt(now.plus(DAY), now, ZoneOffset.UTC));
+        assertEquals(yesterday, FileStorage.countedAt(yesterday, now, ZoneOffset.UTC));
+    }
+
+    /**
      * Review Focus 2: the file of id -1234 lives in the directory "-12".
      */
     @Test

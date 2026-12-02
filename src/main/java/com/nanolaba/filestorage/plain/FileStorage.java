@@ -27,6 +27,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -266,15 +267,17 @@ public class FileStorage implements IStorage, AutoCloseable {
 
     /**
      * Walks the tree once: counts every data file on the day of its modification time in the
-     * {@link #setStatisticsZone zone of the statistics} (a time in the future counts today), so the days before the
-     * statistics were kept are restored from the files; deletes the temporary files of saves cut off by a killed
-     * process, those not written for {@link #setTemporaryFileMaxAge the maximum age}; and writes the statistics,
-     * where the counts of the stored files are replaced with what it found and the deletions, which it can't see,
-     * stay. Also without {@link #setTrackStatistics tracking}, as an explicit request.
+     * {@link #setStatisticsZone zone of the statistics} (a time in the future counts today, as does one too far in the
+     * past for a day of the zone), so the days before the statistics were kept are restored from the files; deletes
+     * the temporary files of saves cut off by a killed process, those not written for
+     * {@link #setTemporaryFileMaxAge the maximum age} by the time of the file system; and writes the statistics, where
+     * the counts of the stored files are replaced with what it found and the deletions, which it can't see, stay.
+     * Also without {@link #setTrackStatistics tracking}, as an explicit request.
      * <p>
      * It runs while the storage is in use: a file saved during the walk is left to the counters of the instance that
      * saved it. What it can count wrong is limited to the changes during the walk, deletes of files it has not
-     * reached yet and changes by other instances, and the next walk corrects it. One walk runs at a time for a root.
+     * reached yet and changes by other instances, and the next walk corrects it. One walk of a root runs at a time in
+     * this process, whichever instance runs it.
      */
     @Override
     public void rebuild() throws StorageException {
@@ -292,7 +295,9 @@ public class FileStorage implements IStorage, AutoCloseable {
     private void walk(FileStorageInfo info, Path root) throws StorageException {
         String suffix = '.' + datafileExtension;
         Instant walkStart = info.beginRebuild();
-        FileTime staleBefore = FileTime.from(walkStart.minus(temporaryFileMaxAge));
+        // The time of the file system, which dates the temporary files, not the clock of the statistics: one set
+        // ahead would take the files of saves under way for abandoned ones.
+        FileTime staleBefore = FileTime.from(Instant.now().minus(temporaryFileMaxAge));
         DayChanges measured = new DayChanges();
         Instant[] earliest = new Instant[1];
         boolean finished = false;
@@ -307,11 +312,10 @@ public class FileStorage implements IStorage, AutoCloseable {
                     } else if (attributes.isRegularFile() && name.endsWith(suffix)) {
                         Instant modified = attributes.lastModifiedTime().toInstant();
                         Instant now = clock.instant();
-                        if (modified.isAfter(now)) {
-                            modified = now;
-                        } else if (!modified.isBefore(walkStart)) {
+                        if (!modified.isBefore(walkStart) && !modified.isAfter(now)) {
                             return FileVisitResult.CONTINUE; // saved during the walk: the counters have it
                         }
+                        modified = countedAt(modified, now, statisticsZone);
                         measured.saved(LocalDate.ofInstant(modified, statisticsZone), attributes.size());
                         if (earliest[0] == null || modified.isBefore(earliest[0])) {
                             earliest[0] = modified;
@@ -328,6 +332,23 @@ public class FileStorage implements IStorage, AutoCloseable {
             if (!finished) {
                 info.abortRebuild();
             }
+        }
+    }
+
+    /**
+     * When a walk counts a file modified at {@code modified}: then, but now for a time in the future, like that of a
+     * file copied from a machine with its clock ahead, and for one without a day in the zone, like a time near
+     * {@link Instant#MIN}, which some file systems can store.
+     */
+    static Instant countedAt(Instant modified, Instant now, ZoneId zone) {
+        if (modified.isAfter(now)) {
+            return now;
+        }
+        try {
+            LocalDate.ofInstant(modified, zone);
+            return modified;
+        } catch (DateTimeException e) {
+            return now;
         }
     }
 
