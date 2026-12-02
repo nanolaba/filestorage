@@ -108,6 +108,7 @@ public class FileStorage implements IStorage, AutoCloseable {
     private Duration rebuildDelayAfterInit = Duration.ofMinutes(1);
     private Duration temporaryFileMaxAge = Duration.ofDays(1);
     private volatile boolean directorySyncFailed;
+    private volatile boolean countFailing;
     private volatile FileStorageInfo storageInfo;
 
     private String datafileExtension = "dt";
@@ -600,7 +601,7 @@ public class FileStorage implements IStorage, AutoCloseable {
                     locks.withLock(id, () -> {
                         BasicFileAttributes previous = attributesOrNull(file);
                         AtomicMove.replace(temp, file);
-                        info.saved(length, previous);
+                        count(id, () -> info.saved(length, previous));
                         return null;
                     });
                 } else {
@@ -632,6 +633,29 @@ public class FileStorage implements IStorage, AutoCloseable {
             total += n;
         }
         return total;
+    }
+
+    /**
+     * Counts the change of a file in the statistics. The file is replaced or deleted by then, so a failure is logged,
+     * once for a series of failures, and never thrown; the next walk corrects the totals.
+     */
+    private void count(Long id, Runnable change) {
+        try {
+            change.run();
+            if (countFailing) {
+                countFailing = false;
+            }
+        } catch (RuntimeException e) {
+            if (!countFailing) {
+                countFailing = true;
+                LOG.log(System.Logger.Level.WARNING, "Can't count the change of file for id '" + id
+                        + "' in the statistics of the storage " + rootDirectory
+                        + "; the file is changed, and the next walk corrects the totals", e);
+            } else {
+                LOG.log(System.Logger.Level.DEBUG, "Still can't count the changes in the statistics of the storage "
+                        + rootDirectory, e);
+            }
+        }
     }
 
     private static long sizeOrMinusOne(Path file) throws IOException {
@@ -703,7 +727,7 @@ public class FileStorage implements IStorage, AutoCloseable {
             locks.withLock(id, () -> {
                 BasicFileAttributes previous = attributesOrNull(file);
                 if (previous != null && Files.deleteIfExists(file)) {
-                    info.deleted(previous);
+                    count(id, () -> info.deleted(previous));
                 }
                 return null;
             });

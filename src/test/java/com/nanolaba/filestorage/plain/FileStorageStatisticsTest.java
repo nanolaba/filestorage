@@ -855,6 +855,33 @@ class FileStorageStatisticsTest {
     }
 
     /**
+     * Counting a change runs after the file is replaced or deleted, so a failure there is logged, not thrown, once for
+     * a series of failures. Here the creation of the statistics, edited by hand, is a time no date can hold.
+     */
+    @Test
+    void aFailureToCountDoesNotFailASaveOrADelete() throws Exception {
+        try (FileStorage first = tracked(tempDir, Clock.systemUTC())) {
+            first.save(1L, bytes("1"));
+            first.save(2L, bytes("22"));
+        }
+        Properties properties = statisticsProperties();
+        properties.setProperty("created", Instant.MIN.toString());
+        writeStatisticsProperties(properties);
+
+        List<LogRecord> records = logged(() -> {
+            try (FileStorage storage = tracked(tempDir, Clock.systemUTC())) {
+                storage.save(1L, bytes("333"));
+                storage.delete(2L);
+
+                assertEquals(3L, storage.size(1L));
+                assertFalse(storage.isExists(2L));
+            }
+        }, FileStorage.class, FileStorageInfo.class);
+
+        assertEquals(1, warnings(records, FileStorage.class).size(), records.toString());
+    }
+
+    /**
      * Review Focus 4: the storage keeps working after close(); what it counts then stays in memory.
      */
     @Test
