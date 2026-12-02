@@ -139,6 +139,45 @@ class StatisticsFilesTest {
     }
 
     @Test
+    void malformedPropertiesFilesDoNotThrow() throws IOException {
+        StatisticsFiles files = new StatisticsFiles(root);
+        Files.createDirectories(root.resolve("statistics"));
+        Files.writeString(root.resolve("statistics").resolve("statistics.properties"), "generation=\\u12G4\n");
+        Files.writeString(root.resolve("info.properties"), "size=\\uZZZZ\n");
+
+        StoredStatistics read = files.read(ZONE);
+        assertNotNull(read);
+        assertTrue(read.damaged);
+        assertEquals(-1, files.generation());
+        assertNull(files.readInfoProperties());
+    }
+
+    @Test
+    void aDamagedCreatedFallsBackToTheEarliestRow() throws IOException {
+        StatisticsFiles files = new StatisticsFiles(root);
+        files.write(sample(), Set.of(2025, 2026), TODAY);
+        Path properties = root.resolve("statistics").resolve("statistics.properties");
+        Properties p = new Properties();
+        try (InputStream in = Files.newInputStream(properties)) {
+            p.load(in);
+        }
+        p.setProperty("created", "not a time");
+        try (java.io.OutputStream out = Files.newOutputStream(properties)) {
+            p.store(out, null);
+        }
+
+        StoredStatistics read = files.read(ZONE);
+        assertTrue(read.damaged);
+        assertEquals(Instant.parse("2025-12-30T00:00:00Z"), read.history.created());
+        assertEquals(sample().history.days(), read.history.days());
+
+        files.write(read, Set.of(2025, 2026), TODAY);
+        StoredStatistics again = files.read(ZONE);
+        assertEquals(sample().history.days(), again.history.days());
+        assertEquals(3, lines("2025").size());
+    }
+
+    @Test
     void infoPropertiesKeepTheKeysOfEarlierVersions() throws IOException {
         new StatisticsFiles(root).write(sample(), Set.of(2025, 2026), TODAY);
 

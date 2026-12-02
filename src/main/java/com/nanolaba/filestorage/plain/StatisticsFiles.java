@@ -100,15 +100,19 @@ final class StatisticsFiles {
      */
     StoredStatistics read(ZoneId zone) throws IOException {
         Properties properties = new Properties();
+        boolean[] damaged = new boolean[1];
         try (InputStream in = Files.newInputStream(directory.resolve(PROPERTIES))) {
             properties.load(in);
         } catch (NoSuchFileException e) {
             return null;
+        } catch (IllegalArgumentException e) {
+            properties.clear();
+            damaged[0] = true;
         }
         StoredStatistics stored = new StoredStatistics();
-        boolean[] damaged = new boolean[1];
         Instant created = instant(properties, "created", damaged, true);
-        if (created == null) {
+        boolean createdKnown = created != null;
+        if (!createdKnown) {
             created = Instant.now();
         }
         stored.trackingSince = instant(properties, "trackingSince", damaged, false);
@@ -123,6 +127,10 @@ final class StatisticsFiles {
         stored.history.setOpening(number(properties, "openingFiles", damaged),
                 number(properties, "openingBytes", damaged));
         readYears(stored.history, damaged);
+        if (!createdKnown && !stored.history.days().isEmpty()) {
+            // without the creation time the earliest row is the best guess; a later one would drop the rows before it
+            stored.history.lowerCreated(stored.history.days().firstKey().atStartOfDay(zone).toInstant());
+        }
         stored.damaged = damaged[0];
         return stored;
     }
@@ -180,7 +188,7 @@ final class StatisticsFiles {
         Properties properties = new Properties();
         try (InputStream in = Files.newInputStream(directory.resolve(PROPERTIES))) {
             properties.load(in);
-        } catch (NoSuchFileException e) {
+        } catch (NoSuchFileException | IllegalArgumentException e) {
             return -1;
         }
         return number(properties, "generation", new boolean[1]);
@@ -193,7 +201,7 @@ final class StatisticsFiles {
         Properties properties = new Properties();
         try (InputStream in = Files.newInputStream(root.resolve(INFO))) {
             properties.load(in);
-        } catch (NoSuchFileException e) {
+        } catch (NoSuchFileException | IllegalArgumentException e) {
             return null;
         }
         try {
