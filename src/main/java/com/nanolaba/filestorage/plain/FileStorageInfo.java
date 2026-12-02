@@ -38,7 +38,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * process writing the root takes, so their changes add up. The methods of {@link IStorageInfo} include the changes
  * not yet written. A walk of the tree replaces the counts of the stored versions with what it measured plus what
  * changed while it walked, and keeps the removals, which it can't see. With a {@link FileStorage#setRebuildTime time of
- * the walk} the thread also walks the storage every day at that time and soon after the start if a walk was missed.
+ * the walk} a second daemon thread walks the storage every day at that time and soon after the start if a walk was
+ * missed; the flushes go on meanwhile.
  */
 public class FileStorageInfo implements IStorageInfo, AutoCloseable {
 
@@ -100,7 +101,9 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     private volatile boolean tracking;
     private volatile Instant lastVolume;
     private volatile boolean flushFailing;
+    // The thread of the flushes and, with a time of the walk, the thread of the automatic walks.
     private volatile ScheduledThreadPoolExecutor executor;
+    private volatile ScheduledThreadPoolExecutor walker;
     private final AtomicBoolean closed = new AtomicBoolean();
     // How the statistics walk the storage by themselves.
     private volatile Rebuilder rebuilder;
@@ -117,8 +120,8 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
 
     /**
      * Starts counting the changes: reads the statistics, or begins new ones in memory, and starts the thread that
-     * writes them every {@code flushInterval}, the first time one interval from now. With a {@code rebuildTime} the
-     * thread also walks the storage with {@code rebuilder} every day at that time of the zone and, if
+     * writes them every {@code flushInterval}, the first time one interval from now. With a {@code rebuildTime} a
+     * second thread walks the storage with {@code rebuilder} every day at that time of the zone and, if
      * {@link #rebuildNeededAfterInit it missed a walk}, {@code rebuildDelayAfterInit} from now; see
      * {@link #automaticRebuild()}. Writes nothing itself; a failure to read is logged and the changes are counted
      * from zero, or from the totals of {@code info.properties}.
@@ -144,25 +147,43 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
             stored = loaded;
         }
         tracking = true;
+        ScheduledThreadPoolExecutor flusher = daemonScheduler("filestorage-statistics " + root);
+        long interval = flushInterval.toNanos();
+        flusher.scheduleWithFixedDelay(this::flush, interval, interval, TimeUnit.NANOSECONDS);
+        executor = flusher;
+        if (rebuildTime != null) {
+            // A thread of their own: the flushes go on while a walk takes its time.
+            ScheduledThreadPoolExecutor walks = daemonScheduler("filestorage-walk " + root);
+            if (rebuildNeeded) {
+                walks.schedule(this::automaticRebuild, rebuildDelayAfterInit.toNanos(), TimeUnit.NANOSECONDS);
+            }
+            scheduleDailyRebuild(walks, rebuildTime);
+            walker = walks;
+        }
+    }
+
+    /**
+     * A scheduler with one daemon thread, which drops the jobs still to come when it is shut down.
+     */
+    private static ScheduledThreadPoolExecutor daemonScheduler(String threadName) {
         ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, task -> {
-            Thread thread = new Thread(task, "filestorage-statistics " + root);
+            Thread thread = new Thread(task, threadName);
             thread.setDaemon(true);
             return thread;
         });
         scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
-        long interval = flushInterval.toNanos();
-        scheduler.scheduleWithFixedDelay(this::flush, interval, interval, TimeUnit.NANOSECONDS);
-        if (rebuildTime != null) {
-            if (rebuildNeeded) {
-                scheduler.schedule(this::automaticRebuild, rebuildDelayAfterInit.toNanos(), TimeUnit.NANOSECONDS);
-            }
-            scheduleDailyRebuild(scheduler, rebuildTime);
-        }
-        executor = scheduler;
+        return scheduler;
     }
 
     boolean tracking() {
         return tracking;
+    }
+
+    /**
+     * Whether {@link #close()} was called: an automatic walk under way stops then.
+     */
+    boolean isClosed() {
+        return closed.get();
     }
 
     /**
@@ -220,10 +241,11 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     }
 
     /**
-     * A walk of the schedule or after the start, run by the thread. At most one runs in {@link #REBUILD_GAP} for a
-     * root, whichever instance or process runs it: under the lock of the statistics it reads when the last walk
-     * began and, if that is far enough, records its own start before it walks, so the others skip theirs. The walk
-     * itself is skipped if another walk of the root runs in this process. Never throws: a failure is logged.
+     * A walk of the schedule or after the start, run by the thread of the walks. At most one runs in
+     * {@link #REBUILD_GAP} for a root, whichever instance or process runs it: under the lock of the statistics it
+     * reads when the last walk began and, if that is far enough, records its own start before it walks, so the others
+     * skip theirs. The walk itself is skipped if another walk of the root runs in this process, and stops without
+     * writing once these statistics are closed. Never throws: a failure is logged.
      */
     private void automaticRebuild() {
         if (closed.get()) {
@@ -626,27 +648,36 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     }
 
     /**
-     * Stops the thread and writes what is counted. A job the thread is running, such as a flush, gets
-     * {@link #CLOSE_WAIT} to end, so it doesn't write after this returns. The storage goes on working; what it counts
-     * afterwards stays in memory. A second call does nothing.
+     * Stops the threads and writes what is counted. The jobs still to come are dropped; an automatic walk under way
+     * stops at its next file without writing, and a flush under way ends. Both get {@link #CLOSE_WAIT} together, so
+     * that nothing they do writes after this returns; a thread still busy then, as one waiting for the lock another
+     * process holds, is left to end by itself. The storage goes on working; what it counts afterwards stays in memory.
+     * A second call does nothing.
      */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        // The walk sees the flag at its next file.
+        ScheduledThreadPoolExecutor[] schedulers = {walker, executor};
+        for (ScheduledThreadPoolExecutor scheduler : schedulers) {
+            if (scheduler != null) {
+                scheduler.shutdown();
+            }
+        }
         boolean interrupted = false;
-        ScheduledThreadPoolExecutor scheduler = executor;
-        if (scheduler != null) {
-            scheduler.shutdown();
-            try {
-                if (!scheduler.awaitTermination(CLOSE_WAIT.toNanos(), TimeUnit.NANOSECONDS)) {
-                    LOG.log(System.Logger.Level.INFO, "The statistics thread of the storage in " + root
+        long deadline = System.nanoTime() + CLOSE_WAIT.toNanos();
+        try {
+            for (ScheduledThreadPoolExecutor scheduler : schedulers) {
+                if (scheduler != null
+                        && !scheduler.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    LOG.log(System.Logger.Level.INFO, "A thread of the statistics of the storage in " + root
                             + " is still busy after " + CLOSE_WAIT.toSeconds() + " s; it is left to end by itself");
                 }
-            } catch (InterruptedException e) {
-                interrupted = true;
             }
+        } catch (InterruptedException e) {
+            interrupted = true;
         }
         try {
             flush();

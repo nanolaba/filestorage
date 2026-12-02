@@ -27,7 +27,6 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.time.Clock;
-import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -38,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 /**
@@ -78,6 +78,13 @@ public class FileStorage implements IStorage, AutoCloseable {
      * another storage nested in the root, are not walked.
      */
     private static final Pattern LAYOUT_DIRECTORY = Pattern.compile("-?\\d*");
+
+    /**
+     * A file modified earlier has no date for the statistics: tools that lose dates leave 1970 or, on Windows, 1601,
+     * and some file systems store years near {@link Instant#MIN}. Counted on such a day, a file would stretch the
+     * history, a file of the statistics a year, back over decades or millions of years.
+     */
+    static final Instant DATED_SINCE = Instant.parse("1990-01-01T00:00:00Z");
 
     /**
      * One walk of the tree at a time for a root, whichever instance runs it.
@@ -268,9 +275,10 @@ public class FileStorage implements IStorage, AutoCloseable {
 
     /**
      * Walks the tree once: counts every data file on the day of its modification time in the
-     * {@link #setStatisticsZone zone of the statistics} (a time in the future counts today, as does one too far in the
-     * past for a day of the zone), so the days before the statistics were kept are restored from the files; deletes
-     * the temporary files of saves cut off by a killed process, those not written for
+     * {@link #setStatisticsZone zone of the statistics}, so the days before the statistics were kept are restored from
+     * the files. A time in the future counts today; one before 1990, as tools that lose dates leave (1970, or 1601 on
+     * Windows), is taken for no date: such a file counts on the day the storage was created and doesn't move that day
+     * back. It also deletes the temporary files of saves cut off by a killed process, those not written for
      * {@link #setTemporaryFileMaxAge the maximum age} by the time of the file system; and writes the statistics, where
      * the counts of the stored files are replaced with what it found and the deletions, which it can't see, stay.
      * Also without {@link #setTrackStatistics tracking}, as an explicit request; with it the storage also walks by
@@ -288,7 +296,7 @@ public class FileStorage implements IStorage, AutoCloseable {
         ReentrantLock walking = walkLock(root);
         walking.lock();
         try {
-            walk(info, root);
+            walk(info, root, () -> false);
         } finally {
             walking.unlock();
         }
@@ -296,7 +304,8 @@ public class FileStorage implements IStorage, AutoCloseable {
 
     /**
      * The walk the statistics run by themselves: for the statistics {@code info}, which {@link #init()} may not have
-     * published yet, and skipped if another walk of the root is running in this process.
+     * published yet; skipped if another walk of the root is running in this process, and stopped at the next file
+     * once {@code info} is closed.
      */
     private boolean rebuildUnlessWalking(FileStorageInfo info) throws StorageException {
         Path root = root();
@@ -305,7 +314,7 @@ public class FileStorage implements IStorage, AutoCloseable {
             return false;
         }
         try {
-            walk(info, root);
+            walk(info, root, info::isClosed);
             return true;
         } finally {
             walking.unlock();
@@ -316,8 +325,13 @@ public class FileStorage implements IStorage, AutoCloseable {
         return WALKS.computeIfAbsent(root.normalize(), key -> new ReentrantLock());
     }
 
-    private void walk(FileStorageInfo info, Path root) throws StorageException {
+    /**
+     * Walks the tree and writes what it found; once {@code stop} says so, it ends at the next file or directory
+     * without writing anything.
+     */
+    private void walk(FileStorageInfo info, Path root, BooleanSupplier stop) throws StorageException {
         String suffix = '.' + datafileExtension;
+        LocalDate creationDay = LocalDate.ofInstant(info.getCreated(), statisticsZone); // as known before the walk
         Instant walkStart = info.beginRebuild();
         // The time of the file system, which dates the temporary files, not the clock of the statistics: one set
         // ahead would take the files of saves under way for abandoned ones.
@@ -328,7 +342,16 @@ public class FileStorage implements IStorage, AutoCloseable {
         try {
             Files.walkFileTree(root, new LayoutVisitor(root) {
                 @Override
+                public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+                    return stop.getAsBoolean() ? FileVisitResult.TERMINATE
+                            : super.preVisitDirectory(directory, attributes);
+                }
+
+                @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                    if (stop.getAsBoolean()) {
+                        return FileVisitResult.TERMINATE;
+                    }
                     String name = file.getFileName().toString();
                     if (attributes.isRegularFile() && TEMPORARY_FILE.matcher(name).matches()
                             && attributes.lastModifiedTime().compareTo(staleBefore) < 0) {
@@ -339,15 +362,24 @@ public class FileStorage implements IStorage, AutoCloseable {
                         if (!modified.isBefore(walkStart) && !modified.isAfter(now)) {
                             return FileVisitResult.CONTINUE; // saved during the walk: the counters have it
                         }
-                        modified = countedAt(modified, now, statisticsZone);
-                        measured.saved(LocalDate.ofInstant(modified, statisticsZone), attributes.size());
-                        if (earliest[0] == null || modified.isBefore(earliest[0])) {
-                            earliest[0] = modified;
+                        Instant counted = countedAt(modified, now);
+                        if (counted == null) {
+                            measured.saved(creationDay, attributes.size());
+                        } else {
+                            measured.saved(LocalDate.ofInstant(counted, statisticsZone), attributes.size());
+                            if (earliest[0] == null || counted.isBefore(earliest[0])) {
+                                earliest[0] = counted;
+                            }
                         }
                     }
                     return FileVisitResult.CONTINUE;
                 }
             });
+            if (stop.getAsBoolean()) {
+                LOG.log(System.Logger.Level.DEBUG, "The walk of the storage in " + rootDirectory
+                        + " has stopped: its statistics are closed");
+                return;
+            }
             info.finishRebuild(walkStart, measured, earliest[0]);
             finished = true;
         } catch (IOException e) {
@@ -361,19 +393,13 @@ public class FileStorage implements IStorage, AutoCloseable {
 
     /**
      * When a walk counts a file modified at {@code modified}: then, but now for a time in the future, like that of a
-     * file copied from a machine with its clock ahead, and for one without a day in the zone, like a time near
-     * {@link Instant#MIN}, which some file systems can store.
+     * file copied from a machine with its clock ahead; {@code null}, no date, for a time before {@link #DATED_SINCE}.
      */
-    static Instant countedAt(Instant modified, Instant now, ZoneId zone) {
+    static Instant countedAt(Instant modified, Instant now) {
         if (modified.isAfter(now)) {
             return now;
         }
-        try {
-            LocalDate.ofInstant(modified, zone);
-            return modified;
-        } catch (DateTimeException e) {
-            return now;
-        }
+        return modified.isBefore(DATED_SINCE) ? null : modified;
     }
 
     /**
@@ -739,8 +765,8 @@ public class FileStorage implements IStorage, AutoCloseable {
      * On, a save or a delete counts the change in memory and a thread of the instance writes the counts every
      * {@link #setStatisticsFlushInterval flush interval}; instances and processes writing one root add up their
      * changes. Turn it on only for a long-lived instance that is {@link #close() closed}: each one holds its own
-     * thread. Changes counted after the last write are lost when the process dies; the next walk of the tree corrects
-     * the totals.
+     * threads, one for the writes and, with a {@link #setRebuildTime time of the walk}, one for the walks. Changes
+     * counted after the last write are lost when the process dies; the next walk of the tree corrects the totals.
      */
     public void setTrackStatistics(boolean trackStatistics) {
         this.trackStatistics = trackStatistics;
@@ -811,8 +837,10 @@ public class FileStorage implements IStorage, AutoCloseable {
     }
 
     /**
-     * Stops the thread of the statistics and writes what it counted. The storage goes on saving and deleting files;
-     * what it counts then is lost, and the next walk of the tree corrects the totals. A second call does nothing.
+     * Stops the threads of the statistics and writes what they counted: an automatic walk under way stops at its next
+     * file without writing anything, and the walks to come are dropped. It waits a few seconds at most for a thread
+     * still busy. The storage goes on saving and deleting files; what it counts then is lost, and the next walk of
+     * the tree corrects the totals. An explicit {@link #rebuild()} still runs. A second call does nothing.
      */
     @Override
     public void close() {
