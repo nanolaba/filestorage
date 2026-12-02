@@ -80,13 +80,6 @@ public class FileStorage implements IStorage, AutoCloseable {
     private static final Pattern LAYOUT_DIRECTORY = Pattern.compile("-?\\d*");
 
     /**
-     * A file modified earlier has no date for the statistics: tools that lose dates leave 1970 or, on Windows, 1601,
-     * and some file systems store years near {@link Instant#MIN}. Counted on such a day, a file would stretch the
-     * history, a file of the statistics a year, back over decades or millions of years.
-     */
-    static final Instant DATED_SINCE = Instant.parse("1990-01-01T00:00:00Z");
-
-    /**
      * One walk of the tree at a time for a root, whichever instance runs it.
      */
     private static final ConcurrentMap<Path, ReentrantLock> WALKS = new ConcurrentHashMap<>();
@@ -362,14 +355,12 @@ public class FileStorage implements IStorage, AutoCloseable {
                         if (!modified.isBefore(walkStart) && !modified.isAfter(now)) {
                             return FileVisitResult.CONTINUE; // saved during the walk: the counters have it
                         }
-                        Instant counted = countedAt(modified, now);
-                        if (counted == null) {
-                            measured.saved(creationDay, attributes.size());
-                        } else {
-                            measured.saved(LocalDate.ofInstant(counted, statisticsZone), attributes.size());
-                            if (earliest[0] == null || counted.isBefore(earliest[0])) {
-                                earliest[0] = counted;
-                            }
+                        // The rule that dates a removed version too, with the creation day as known before the walk.
+                        measured.saved(FileStorageInfo.versionDay(modified, now, statisticsZone, creationDay),
+                                attributes.size());
+                        Instant counted = FileStorageInfo.countedAt(modified, now);
+                        if (counted != null && (earliest[0] == null || counted.isBefore(earliest[0]))) {
+                            earliest[0] = counted; // an undated file doesn't move the creation back
                         }
                     }
                     return FileVisitResult.CONTINUE;
@@ -389,17 +380,6 @@ public class FileStorage implements IStorage, AutoCloseable {
                 info.abortRebuild();
             }
         }
-    }
-
-    /**
-     * When a walk counts a file modified at {@code modified}: then, but now for a time in the future, like that of a
-     * file copied from a machine with its clock ahead; {@code null}, no date, for a time before {@link #DATED_SINCE}.
-     */
-    static Instant countedAt(Instant modified, Instant now) {
-        if (modified.isAfter(now)) {
-            return now;
-        }
-        return modified.isBefore(DATED_SINCE) ? null : modified;
     }
 
     /**

@@ -52,6 +52,13 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     private static final Duration VOLUME_INTERVAL = Duration.ofHours(1);
 
     /**
+     * A version modified earlier has no date for the statistics: tools that lose dates leave 1970 or, on Windows,
+     * 1601, and some file systems store years near {@link Instant#MIN}. Counted on such a day, a version would
+     * stretch the history, a file of the statistics a year, back over decades or millions of years.
+     */
+    static final Instant DATED_SINCE = Instant.parse("1990-01-01T00:00:00Z");
+
+    /**
      * How long {@link #close()} waits for a job the thread is running.
      */
     private static final Duration CLOSE_WAIT = Duration.ofSeconds(5);
@@ -318,14 +325,15 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
      * there was one. Memory only.
      */
     void saved(long bytes, BasicFileAttributes previous) {
-        LocalDate today = today();
-        LocalDate versionDay = previous == null ? null : versionDay(previous, today);
+        Instant now = clock.instant();
+        LocalDate today = LocalDate.ofInstant(now, zone);
         synchronized (counters) {
             pending.saved(today, bytes);
             if (sinceWalk != null) {
                 sinceWalk.saved(today, bytes);
             }
             if (previous != null) {
+                LocalDate versionDay = removedVersionDay(previous, now);
                 pending.removed(today, versionDay, previous.size());
                 if (sinceWalk != null) {
                     sinceWalk.removed(today, versionDay, previous.size());
@@ -338,9 +346,10 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
      * Counts a deleted version, whose attributes are {@code previous}. Memory only.
      */
     void deleted(BasicFileAttributes previous) {
-        LocalDate today = today();
-        LocalDate versionDay = versionDay(previous, today);
+        Instant now = clock.instant();
+        LocalDate today = LocalDate.ofInstant(now, zone);
         synchronized (counters) {
+            LocalDate versionDay = removedVersionDay(previous, now);
             pending.removed(today, versionDay, previous.size());
             if (sinceWalk != null) {
                 sinceWalk.removed(today, versionDay, previous.size());
@@ -349,16 +358,36 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     }
 
     /**
-     * The day of a version is the day of its modification time, but not later than today: a file from the future,
-     * like one copied from a machine with its clock ahead, was counted today.
+     * When a version modified at {@code modified} counts: then, but now for a time in the future, like that of a file
+     * copied from a machine with its clock ahead; {@code null}, no date, for a time before {@link #DATED_SINCE}.
      */
-    private LocalDate versionDay(BasicFileAttributes attributes, LocalDate today) {
-        try {
-            LocalDate day = LocalDate.ofInstant(attributes.lastModifiedTime().toInstant(), zone);
-            return day.isAfter(today) ? today : day;
-        } catch (DateTimeException e) {
-            return today;
+    static Instant countedAt(Instant modified, Instant now) {
+        if (modified.isAfter(now)) {
+            return now;
         }
+        return modified.isBefore(DATED_SINCE) ? null : modified;
+    }
+
+    /**
+     * The day a version modified at {@code modified} counts on, as of {@code now}: the day of {@link #countedAt}, and
+     * for an undated version the creation day of the history. One rule for the walk, which counts a version, and for
+     * a save or a delete, which takes one away, so that both put it on the same day.
+     */
+    static LocalDate versionDay(Instant modified, Instant now, ZoneId zone, LocalDate creationDay) {
+        Instant counted = countedAt(modified, now);
+        return counted == null ? creationDay : LocalDate.ofInstant(counted, zone);
+    }
+
+    /**
+     * Under {@link #counters}: the day a removed version is taken away from, by {@link #versionDay} with the creation
+     * day of the history, and not before that day. The history keeps no day before its creation, so a removal there
+     * would be lost when the year is written, and the totals with it; until a walk lowers the creation, a file older
+     * than the history counts in the opening balance, which the creation day stands for.
+     */
+    private LocalDate removedVersionDay(BasicFileAttributes attributes, Instant now) {
+        LocalDate creationDay = LocalDate.ofInstant(stored.history.created(), zone);
+        LocalDate day = versionDay(attributes.lastModifiedTime().toInstant(), now, zone, creationDay);
+        return day.isBefore(creationDay) ? creationDay : day;
     }
 
     /**

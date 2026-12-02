@@ -519,18 +519,87 @@ class FileStorageStatisticsTest {
      * losing dates leave, or a year near Instant.MIN that some file systems store, means no date.
      */
     @Test
-    void theWalkDatesAFileFrom1990ToNow() {
+    void aVersionIsDatedFrom1990ToNow() {
         Instant now = Instant.parse("2026-12-02T10:00:00Z");
         Instant yesterday = now.minus(DAY);
         Instant from1990 = Instant.parse("1990-01-01T00:00:00Z");
+        LocalDate creationDay = LocalDate.of(2026, 11, 1);
 
-        assertEquals(yesterday, FileStorage.countedAt(yesterday, now));
-        assertEquals(from1990, FileStorage.countedAt(from1990, now));
-        assertNull(FileStorage.countedAt(from1990.minusSeconds(1), now));
-        assertNull(FileStorage.countedAt(Instant.EPOCH, now));
-        assertNull(FileStorage.countedAt(Instant.MIN, now));
-        assertEquals(now, FileStorage.countedAt(now.plus(DAY), now));
-        assertEquals(now, FileStorage.countedAt(Instant.MAX, now));
+        assertEquals(yesterday, FileStorageInfo.countedAt(yesterday, now));
+        assertEquals(from1990, FileStorageInfo.countedAt(from1990, now));
+        assertNull(FileStorageInfo.countedAt(from1990.minusSeconds(1), now));
+        assertNull(FileStorageInfo.countedAt(Instant.EPOCH, now));
+        assertNull(FileStorageInfo.countedAt(Instant.MIN, now));
+        assertEquals(now, FileStorageInfo.countedAt(now.plus(DAY), now));
+        assertEquals(now, FileStorageInfo.countedAt(Instant.MAX, now));
+
+        ZoneId utc = ZoneOffset.UTC;
+        assertEquals(LocalDate.of(2026, 12, 1), FileStorageInfo.versionDay(yesterday, now, utc, creationDay));
+        assertEquals(LocalDate.of(2026, 12, 2), FileStorageInfo.versionDay(Instant.MAX, now, utc, creationDay));
+        assertEquals(creationDay, FileStorageInfo.versionDay(Instant.EPOCH, now, utc, creationDay));
+        assertEquals(creationDay, FileStorageInfo.versionDay(Instant.MIN, now, utc, creationDay));
+    }
+
+    /**
+     * A version without a date is taken away from the day it was counted on, the day of creation, not from 1970: a
+     * row before the creation is never written, and the totals would be wrong after a restart.
+     */
+    @Test
+    void deletingAnUndatedFileKeepsTheTotalsAcrossARestart() throws Exception {
+        write(tempDir.resolve("1.dt"), "1", Instant.parse("1970-01-01T00:00:00Z"));
+        try (FileStorage storage = tracked(tempDir, Clock.systemUTC())) {
+            storage.save(2L, bytes("22"));
+            storage.rebuild();
+
+            storage.delete(1L);
+
+            assertEquals(1L, info(storage).getFileCount());
+            assertEquals(1L, today(storage).files());
+        }
+
+        try (FileStorage restarted = tracked(tempDir, Clock.systemUTC())) {
+            assertEquals(1L, info(restarted).getFileCount());
+            assertEquals(2L, info(restarted).getTotalSize());
+        }
+        assertTrue(statisticsYears().stream().allMatch(year -> year >= 1990), statisticsYears().toString());
+    }
+
+    /**
+     * Before the first walk a stored file can be older than the history, as in a storage of 0.3.0: its removal goes
+     * on the day of creation, the first day the history keeps.
+     */
+    @Test
+    void deletingAFileOlderThanTheHistoryKeepsTheTotalsAcrossARestart() throws Exception {
+        Instant modified = Instant.parse("2010-06-01T00:00:00Z");
+        write(tempDir.resolve("1.dt"), "1", modified);
+        Files.writeString(tempDir.resolve("info.properties"), "size=1\ntotalsize=1\n");
+        int creationYear;
+        try (FileStorage storage = tracked(tempDir, Clock.systemUTC())) {
+            creationYear = LocalDate.ofInstant(info(storage).getCreated(), ZoneOffset.UTC).getYear();
+            assertTrue(creationYear > 2010, "the history begins after the file");
+
+            storage.delete(1L);
+
+            assertEquals(0L, info(storage).getFileCount());
+        }
+
+        try (FileStorage restarted = tracked(tempDir, Clock.systemUTC())) {
+            assertEquals(0L, info(restarted).getFileCount());
+            assertEquals(0L, info(restarted).getTotalSize());
+        }
+        assertTrue(statisticsYears().stream().allMatch(year -> year >= creationYear), statisticsYears().toString());
+    }
+
+    /**
+     * The years of the files of the statistics.
+     */
+    private List<Integer> statisticsYears() throws IOException {
+        try (Stream<Path> files = Files.list(tempDir.resolve("statistics"))) {
+            return files.map(file -> file.getFileName().toString())
+                    .filter(name -> name.matches("\\d{4}\\.csv"))
+                    .map(name -> Integer.valueOf(name.substring(0, 4)))
+                    .collect(Collectors.toList());
+        }
     }
 
     /**
@@ -559,14 +628,9 @@ class FileStorageStatisticsTest {
             LocalDate weekAgoDay = LocalDate.ofInstant(weekAgo, ZoneOffset.UTC);
             assertEquals(1L, info(storage).getDays(weekAgoDay, weekAgoDay).get(0).addedFiles());
         }
-        try (Stream<Path> files = Files.list(tempDir.resolve("statistics"))) {
-            List<Integer> years = files.map(file -> file.getFileName().toString())
-                    .filter(name -> name.matches("\\d{4}\\.csv"))
-                    .map(name -> Integer.valueOf(name.substring(0, 4)))
-                    .collect(Collectors.toList());
-            assertFalse(years.isEmpty());
-            assertTrue(years.stream().allMatch(year -> year >= 1990), years.toString());
-        }
+        List<Integer> years = statisticsYears();
+        assertFalse(years.isEmpty());
+        assertTrue(years.stream().allMatch(year -> year >= 1990), years.toString());
     }
 
     /**
