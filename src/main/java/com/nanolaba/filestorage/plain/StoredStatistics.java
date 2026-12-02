@@ -7,7 +7,7 @@ import java.time.Instant;
 /**
  * What {@code <root>/statistics/} holds: the history of days and the bookkeeping of the files. The fields are
  * changed by {@code FileStorageInfo} under the lock of {@link StatisticsFiles}; {@link StatisticsFiles#write} updates
- * {@code generation}, {@code infoFiles} and {@code infoBytes} to what it has written.
+ * {@code generation}, {@code infoFiles}, {@code infoBytes} and {@code zone} to what it has written.
  */
 final class StoredStatistics {
 
@@ -23,4 +23,6 @@ final class StoredStatistics {
     long infoBytes;
     /** True if something in the files could not be understood and was skipped. */
     boolean damaged;
+    /** The id of the zone the days were counted in, as the files record it; null if they don't. */
+    String zone;
 }

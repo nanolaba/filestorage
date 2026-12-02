@@ -15,11 +15,19 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
 import static com.nanolaba.filestorage.TestStreams.bytes;
@@ -27,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -82,6 +91,65 @@ class FileStorageStatisticsTest {
         Files.createDirectories(file.getParent());
         Files.writeString(file, text);
         Files.setLastModifiedTime(file, FileTime.from(modified));
+    }
+
+    /**
+     * A storage that counts its changes and walks by itself: at 03:00 UTC and {@code delayAfterInit} after init() if
+     * it missed a walk.
+     */
+    private static FileStorage walking(Path root, Clock clock, Duration delayAfterInit) throws Exception {
+        FileStorage storage = new FileStorage();
+        storage.setRootDirectory(root.toString());
+        storage.setTrackStatistics(true);
+        storage.setStatisticsFlushInterval(Duration.ofHours(1));
+        storage.setRebuildTime(LocalTime.of(3, 0));
+        storage.setRebuildDelayAfterInit(delayAfterInit);
+        storage.setStatisticsZone(ZoneOffset.UTC);
+        storage.setClock(clock);
+        storage.init();
+        return storage;
+    }
+
+    /**
+     * Noon of today in UTC: far from the walk of 03:00.
+     */
+    private static TestClock noon() {
+        return new TestClock(Instant.now().truncatedTo(ChronoUnit.DAYS).plus(Duration.ofHours(12)), ZoneOffset.UTC);
+    }
+
+    /**
+     * Whether the history reaches back to the day, as after a walk that found a file of that day.
+     */
+    private static boolean reaches(FileStorage storage, LocalDate day) {
+        try {
+            return !info(storage).getDays(day, day).isEmpty();
+        } catch (StorageException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * A storage walked at the clock's time, and an hour later by the clock.
+     */
+    private Instant walkedAnHourAgo(TestClock clock) throws Exception {
+        Instant walked;
+        try (FileStorage first = tracked(tempDir, clock)) {
+            saveAt(first, 1, "123", clock);
+            first.rebuild();
+            walked = info(first).getLastRebuild();
+        }
+        assertNotNull(walked);
+        clock.advance(Duration.ofHours(1));
+        return walked;
+    }
+
+    private static StoredStatistics stored(Instant lastRebuild, boolean damaged) {
+        StoredStatistics stored = new StoredStatistics();
+        stored.lastRebuild = lastRebuild;
+        stored.damaged = damaged;
+        stored.infoFiles = 3;
+        stored.infoBytes = 30;
+        return stored;
     }
 
     private static boolean statisticsThreadRuns(Path root) {
@@ -537,5 +605,193 @@ class FileStorageStatisticsTest {
 
             assertEquals(2L, reader.getStorageInfo().getFileCount());
         }
+    }
+
+    @Test
+    void theNextRebuildIsAtTheConfiguredLocalTime() {
+        ZoneId berlin = ZoneId.of("Europe/Berlin");
+        LocalTime three = LocalTime.of(3, 0);
+
+        assertEquals(Duration.ofHours(3),
+                FileStorageInfo.delayUntil(three, ZonedDateTime.of(2026, 3, 28, 23, 0, 0, 0, berlin)));
+        assertEquals(Duration.ofHours(2),
+                FileStorageInfo.delayUntil(three, ZonedDateTime.of(2026, 6, 10, 1, 0, 0, 0, berlin)));
+        assertEquals(Duration.ofHours(24),
+                FileStorageInfo.delayUntil(three, ZonedDateTime.of(2026, 6, 10, 3, 0, 0, 0, berlin)),
+                "at 03:00 the walk of today is the one running");
+    }
+
+    /**
+     * Review Focus 5: a clock change between two walks; the delay runs to 03:00 by the zone, not 24 hours.
+     */
+    @Test
+    void theDelayFollowsTheClockChange() {
+        ZoneId berlin = ZoneId.of("Europe/Berlin");
+        LocalTime three = LocalTime.of(3, 0);
+
+        assertEquals(Duration.ofHours(14),
+                FileStorageInfo.delayUntil(three, ZonedDateTime.of(2026, 3, 28, 12, 0, 0, 0, berlin)),
+                "the hour skipped in spring");
+        assertEquals(Duration.ofHours(16),
+                FileStorageInfo.delayUntil(three, ZonedDateTime.of(2026, 10, 24, 12, 0, 0, 0, berlin)),
+                "the hour repeated in autumn");
+    }
+
+    @Test
+    void aRebuildIsNeededAfterInitWhenTheLastIsMissingOldOrInDoubt() {
+        Instant now = Instant.parse("2026-12-02T12:00:00Z");
+        Instant twoHoursAgo = now.minus(Duration.ofHours(2));
+        long[] info = {3, 30};
+
+        assertTrue(FileStorageInfo.rebuildNeededAfterInit(null, info, now), "no statistics");
+        assertTrue(FileStorageInfo.rebuildNeededAfterInit(stored(null, false), info, now), "never walked");
+        assertTrue(FileStorageInfo.rebuildNeededAfterInit(stored(now.minus(Duration.ofHours(25)), false), info, now),
+                "walked 25 hours ago");
+        assertTrue(FileStorageInfo.rebuildNeededAfterInit(stored(twoHoursAgo, true), info, now), "damaged");
+        assertTrue(FileStorageInfo.rebuildNeededAfterInit(stored(twoHoursAgo, false), new long[]{5, 30}, now),
+                "info.properties written by a version without the statistics");
+        assertTrue(FileStorageInfo.rebuildNeededAfterInit(stored(twoHoursAgo, false), new long[]{3, 31}, now),
+                "the bytes differ");
+        assertTrue(FileStorageInfo.rebuildNeededAfterInit(stored(now.plus(Duration.ofDays(365)), false), info, now),
+                "walked by a clock a year ahead");
+        assertFalse(FileStorageInfo.rebuildNeededAfterInit(stored(twoHoursAgo, false), info, now));
+        assertFalse(FileStorageInfo.rebuildNeededAfterInit(stored(twoHoursAgo, false), null, now),
+                "no info.properties to compare");
+    }
+
+    @Test
+    void automaticRebuildsKeepTwentyHoursApart() {
+        Instant now = Instant.parse("2026-12-02T03:00:00Z");
+
+        assertFalse(FileStorageInfo.automaticRebuildAllowed(now.minus(Duration.ofHours(19)), now));
+        assertTrue(FileStorageInfo.automaticRebuildAllowed(now.minus(Duration.ofHours(20)), now));
+        assertTrue(FileStorageInfo.automaticRebuildAllowed(null, now));
+        assertFalse(FileStorageInfo.automaticRebuildAllowed(now.plus(Duration.ofMinutes(5)), now),
+                "claimed by a process with its clock a little ahead");
+        assertTrue(FileStorageInfo.automaticRebuildAllowed(now.plus(Duration.ofDays(365)), now),
+                "dated by a clock a year ahead");
+    }
+
+    @Test
+    void aStorageWithoutAHistoryIsWalkedSoonAfterInit() throws Exception {
+        TestClock clock = noon();
+        Instant modified = clock.instant().minus(DAY.multipliedBy(3));
+        LocalDate day1 = LocalDate.ofInstant(modified, ZoneOffset.UTC);
+        write(tempDir.resolve("1.dt"), "1", modified);
+        write(tempDir.resolve("2.dt"), "22", modified);
+
+        try (FileStorage storage = walking(tempDir, clock, Duration.ZERO)) {
+            waitUntil(() -> reaches(storage, day1), "the walk after init() restores " + day1);
+
+            assertNotNull(info(storage).getLastRebuild());
+            assertEquals(2L, info(storage).getDays(day1, day1).get(0).addedFiles());
+            assertEquals(3L, info(storage).getTotalSize());
+        }
+    }
+
+    @Test
+    void aRecentWalkIsNotRepeated() throws Exception {
+        TestClock clock = noon();
+        Instant walked = walkedAnHourAgo(clock);
+
+        try (FileStorage storage = walking(tempDir, clock, Duration.ZERO)) {
+            Thread.sleep(1000); // the time a walk it should not start would have
+            assertEquals(walked, info(storage).getLastRebuild());
+        }
+        assertEquals(walked, FileStorageTest.fileStorage(tempDir).getStorageInfo().getLastRebuild());
+    }
+
+    /**
+     * A version without the statistics that goes on writing the root changes info.properties, which asks for a walk;
+     * but the walk of an hour ago stands, or every start would walk the tree.
+     */
+    @Test
+    void anOlderWriterDoesNotCauseAWalkOnEveryStart() throws Exception {
+        TestClock clock = noon();
+        Instant walked = walkedAnHourAgo(clock);
+        Files.writeString(tempDir.resolve("info.properties"), "size=5\ntotalsize=50\n");
+
+        try (FileStorage storage = walking(tempDir, clock, Duration.ZERO)) {
+            Thread.sleep(1000); // the time the walk asked for would have
+            assertEquals(walked, info(storage).getLastRebuild());
+        }
+        assertEquals(walked, FileStorageTest.fileStorage(tempDir).getStorageInfo().getLastRebuild());
+    }
+
+    /**
+     * The clock runs, set just before 03:00, so the walk of the schedule comes during the test; the one after init()
+     * would come in an hour. The margin leaves time for init(), which schedules the walk.
+     */
+    @Test
+    void theDailyWalkRunsAtTheRebuildTime() throws Exception {
+        Instant beforeThree = LocalDate.now(ZoneOffset.UTC).atTime(2, 59, 58, 500_000_000).toInstant(ZoneOffset.UTC);
+        Clock clock = Clock.offset(Clock.systemUTC(), Duration.between(Instant.now(), beforeThree));
+        Instant modified = beforeThree.minus(DAY.multipliedBy(3));
+        LocalDate day1 = LocalDate.ofInstant(modified, ZoneOffset.UTC);
+        write(tempDir.resolve("1.dt"), "1", modified);
+
+        try (FileStorage storage = walking(tempDir, clock, Duration.ofHours(1))) {
+            waitUntil(() -> reaches(storage, day1), "the walk of 03:00 restores " + day1);
+
+            assertNotNull(info(storage).getLastRebuild());
+            assertEquals(1L, info(storage).getFileCount());
+        }
+    }
+
+    @Test
+    void closeDropsTheWalksToCome() throws Exception {
+        FileStorage storage = walking(tempDir, noon(), Duration.ofMinutes(1));
+
+        storage.close();
+
+        waitUntil(() -> !statisticsThreadRuns(tempDir), "the thread ends, though walks were to come");
+        assertNull(FileStorageTest.fileStorage(tempDir).getStorageInfo().getLastRebuild());
+    }
+
+    /**
+     * Statistics kept in another zone are read in the new one: a warning says that the past days were counted in the
+     * old one. The warning is caught, not printed.
+     */
+    @Test
+    void aChangedZoneIsLogged() throws Exception {
+        try (FileStorage first = tracked(tempDir, Clock.systemUTC())) {
+            first.save(1L, bytes("1"));
+        }
+        List<LogRecord> records = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                records.add(record);
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        Logger logger = Logger.getLogger(FileStorageInfo.class.getName());
+        boolean useParentHandlers = logger.getUseParentHandlers();
+        logger.addHandler(handler);
+        logger.setUseParentHandlers(false);
+        try {
+            FileStorage storage = new FileStorage();
+            storage.setRootDirectory(tempDir.toString());
+            storage.setTrackStatistics(true);
+            storage.setRebuildTime(null);
+            storage.setStatisticsZone(ZoneId.of("Europe/Berlin"));
+            storage.init();
+            storage.close();
+
+            assertEquals(1L, info(storage).getFileCount());
+        } finally {
+            logger.removeHandler(handler);
+            logger.setUseParentHandlers(useParentHandlers);
+        }
+        assertTrue(records.stream().anyMatch(r -> r.getLevel() == Level.WARNING
+                        && r.getMessage().contains("zone Z") && r.getMessage().contains("Europe/Berlin")),
+                () -> records.stream().map(LogRecord::getMessage).collect(Collectors.toList()).toString());
     }
 }

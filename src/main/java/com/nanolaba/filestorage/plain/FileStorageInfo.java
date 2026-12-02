@@ -18,9 +18,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,7 +37,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * thread adds them to the files every flush interval under the lock of the statistics, which every instance and
  * process writing the root takes, so their changes add up. The methods of {@link IStorageInfo} include the changes
  * not yet written. A walk of the tree replaces the counts of the stored versions with what it measured plus what
- * changed while it walked, and keeps the removals, which it can't see.
+ * changed while it walked, and keeps the removals, which it can't see. With a {@link FileStorage#setRebuildTime time of
+ * the walk} the thread also walks the storage every day at that time and soon after the start if a walk was missed.
  */
 public class FileStorageInfo implements IStorageInfo, AutoCloseable {
 
@@ -53,10 +56,25 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     private static final Duration CLOSE_WAIT = Duration.ofSeconds(5);
 
     /**
+     * How old the last walk may be when the tracking starts before it counts as missed.
+     */
+    private static final Duration REBUILD_MISSED = Duration.ofDays(1);
+
+    /**
+     * The least time between two automatic walks of a root: less than a day, so the walk of the schedule doesn't skip
+     * itself when it comes a little early.
+     */
+    private static final Duration REBUILD_GAP = Duration.ofHours(20);
+
+    /**
      * The walk of the storage, for the walks the statistics schedule.
      */
     interface Rebuilder {
-        void rebuild() throws StorageException;
+        /**
+         * Walks the storage for the statistics {@code info}, unless another walk of the root is running in this
+         * process; returns whether it walked.
+         */
+        boolean rebuildUnlessWalking(FileStorageInfo info) throws StorageException;
     }
 
     private final Path root;
@@ -84,8 +102,7 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     private volatile boolean flushFailing;
     private volatile ScheduledThreadPoolExecutor executor;
     private final AtomicBoolean closed = new AtomicBoolean();
-    // When and how the statistics walk the storage by themselves.
-    private volatile LocalTime rebuildTime;
+    // How the statistics walk the storage by themselves.
     private volatile Rebuilder rebuilder;
 
     /**
@@ -100,22 +117,29 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
 
     /**
      * Starts counting the changes: reads the statistics, or begins new ones in memory, and starts the thread that
-     * writes them every {@code flushInterval}, the first time one interval from now. Writes nothing itself; a
-     * failure to read is logged and the changes are counted from zero.
+     * writes them every {@code flushInterval}, the first time one interval from now. With a {@code rebuildTime} the
+     * thread also walks the storage with {@code rebuilder} every day at that time of the zone and, if
+     * {@link #rebuildNeededAfterInit it missed a walk}, {@code rebuildDelayAfterInit} from now; see
+     * {@link #automaticRebuild()}. Writes nothing itself; a failure to read is logged and the changes are counted
+     * from zero, or from the totals of {@code info.properties}.
      */
-    void startTracking(Duration flushInterval, LocalTime rebuildTime, Rebuilder rebuilder) {
-        this.rebuildTime = rebuildTime;
+    void startTracking(Duration flushInterval, LocalTime rebuildTime, Duration rebuildDelayAfterInit,
+                       Rebuilder rebuilder) {
         this.rebuilder = rebuilder;
-        StoredStatistics loaded;
+        Instant now = clock.instant();
+        long[] infoProperties = infoPropertiesOrNull();
+        StoredStatistics read = null;
         try {
-            StoredStatistics read = files.read(zone);
-            loaded = read != null ? withTracking(read, clock.instant())
-                    : fresh(clock.instant(), files.readInfoProperties());
+            read = files.read(zone);
         } catch (IOException | RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "Can't read the statistics of the storage in " + root
                     + "; the changes are counted from now on", e);
-            loaded = fresh(clock.instant(), null);
         }
+        boolean rebuildNeeded = rebuildNeededAfterInit(read, infoProperties, now);
+        if (read != null) {
+            warnIfAnotherZone(read.zone);
+        }
+        StoredStatistics loaded = read != null ? withTracking(read, now) : fresh(now, infoProperties);
         synchronized (counters) {
             stored = loaded;
         }
@@ -128,11 +152,143 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
         scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         long interval = flushInterval.toNanos();
         scheduler.scheduleWithFixedDelay(this::flush, interval, interval, TimeUnit.NANOSECONDS);
+        if (rebuildTime != null) {
+            if (rebuildNeeded) {
+                scheduler.schedule(this::automaticRebuild, rebuildDelayAfterInit.toNanos(), TimeUnit.NANOSECONDS);
+            }
+            scheduleDailyRebuild(scheduler, rebuildTime);
+        }
         executor = scheduler;
     }
 
     boolean tracking() {
         return tracking;
+    }
+
+    /**
+     * How long from {@code now} until the next {@code time} of day in its zone: later today, else tomorrow. Across a
+     * change of the clock that is an hour less or more than a day. A time the clock skips is taken as the moment after
+     * the gap, a time it repeats as its first occurrence.
+     */
+    static Duration delayUntil(LocalTime time, ZonedDateTime now) {
+        ZonedDateTime next = ZonedDateTime.of(now.toLocalDate(), time, now.getZone());
+        if (!next.isAfter(now)) {
+            next = ZonedDateTime.of(now.toLocalDate().plusDays(1), time, now.getZone());
+        }
+        return Duration.between(now, next);
+    }
+
+    /**
+     * Whether a storage that starts tracking has missed a walk: it has no statistics or never was walked, its last
+     * walk is more than a day away (a walk dated ahead was dated by a clock set wrong), something in the files was not
+     * understood, or {@code info.properties} holds other totals than the statistics last wrote there, so a version
+     * without them has written the root since.
+     */
+    static boolean rebuildNeededAfterInit(StoredStatistics stored, long[] infoProperties, Instant now) {
+        if (stored == null || stored.lastRebuild == null || stored.damaged
+                || Duration.between(stored.lastRebuild, now).abs().compareTo(REBUILD_MISSED) > 0) {
+            return true;
+        }
+        return infoProperties != null
+                && (infoProperties[0] != stored.infoFiles || infoProperties[1] != stored.infoBytes);
+    }
+
+    /**
+     * Whether an automatic walk may run, the last one of the root having begun at {@code lastRebuild}: if there was
+     * none or it is {@link #REBUILD_GAP} away. A walk dated that far ahead was dated by a clock set wrong.
+     */
+    static boolean automaticRebuildAllowed(Instant lastRebuild, Instant now) {
+        return lastRebuild == null || Duration.between(lastRebuild, now).abs().compareTo(REBUILD_GAP) >= 0;
+    }
+
+    /**
+     * Schedules the walk of the next {@code time} of day; once that has run, it schedules the next one.
+     */
+    private void scheduleDailyRebuild(ScheduledThreadPoolExecutor scheduler, LocalTime time) {
+        Duration delay = delayUntil(time, ZonedDateTime.ofInstant(clock.instant(), zone));
+        try {
+            scheduler.schedule(() -> {
+                try {
+                    automaticRebuild();
+                } finally {
+                    scheduleDailyRebuild(scheduler, time);
+                }
+            }, delay.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (RejectedExecutionException e) {
+            // closed: no more walks
+        }
+    }
+
+    /**
+     * A walk of the schedule or after the start, run by the thread. At most one runs in {@link #REBUILD_GAP} for a
+     * root, whichever instance or process runs it: under the lock of the statistics it reads when the last walk
+     * began and, if that is far enough, records its own start before it walks, so the others skip theirs. The walk
+     * itself is skipped if another walk of the root runs in this process. Never throws: a failure is logged.
+     */
+    private void automaticRebuild() {
+        if (closed.get()) {
+            return;
+        }
+        try {
+            if (claimRebuild() && !rebuilder.rebuildUnlessWalking(this)) {
+                LOG.log(System.Logger.Level.DEBUG, "Another walk of the storage in " + root
+                        + " is running; the automatic one is skipped");
+            }
+        } catch (IOException | StorageException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "The automatic walk of the storage in " + root + " failed", e);
+        }
+    }
+
+    /**
+     * Under the lock of the statistics: if an automatic walk may run, records a walk beginning now and returns true.
+     */
+    private boolean claimRebuild() throws IOException {
+        return files.locked(() -> {
+            Instant now = clock.instant();
+            StoredStatistics next = copyOf(current());
+            if (!automaticRebuildAllowed(next.lastRebuild, now)) {
+                return false;
+            }
+            next.lastRebuild = now;
+            LocalDate today = LocalDate.ofInstant(now, zone);
+            files.write(next, years(today), today);
+            synchronized (counters) {
+                stored = next;
+            }
+            return true;
+        });
+    }
+
+    /**
+     * The days are counted in {@link #zone}. Statistics kept in another one are read as they are: the next walk
+     * counts the stored files in the new zone, while the removals of past days stay where the old one put them.
+     */
+    private void warnIfAnotherZone(String recorded) {
+        if (recorded == null) {
+            return;
+        }
+        try {
+            if (ZoneId.of(recorded).normalized().equals(zone.normalized())) {
+                return;
+            }
+        } catch (DateTimeException e) {
+            // a zone this Java does not know is another zone
+        }
+        LOG.log(System.Logger.Level.WARNING, "The statistics of the storage in " + root + " were kept in the zone "
+                + recorded + ", now in " + zone.getId() + ": the next walk counts the stored files in the new zone, "
+                + "and the removals of past days stay in the old one");
+    }
+
+    /**
+     * The totals of {@code info.properties}, or {@code null} if they can't be read: then there is nothing to compare.
+     */
+    private long[] infoPropertiesOrNull() {
+        try {
+            return files.readInfoProperties();
+        } catch (IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.DEBUG, "Can't read info.properties of the storage in " + root, e);
+            return null;
+        }
     }
 
     /**
@@ -433,6 +589,7 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
         copy.infoFiles = statistics.infoFiles;
         copy.infoBytes = statistics.infoBytes;
         copy.damaged = statistics.damaged;
+        copy.zone = statistics.zone;
         return copy;
     }
 

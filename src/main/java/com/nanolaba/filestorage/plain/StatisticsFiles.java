@@ -121,6 +121,8 @@ final class StatisticsFiles {
         stored.generation = number(properties, "generation", damaged);
         stored.infoFiles = number(properties, "infoFiles", damaged);
         stored.infoBytes = number(properties, "infoBytes", damaged);
+        String recordedZone = properties.getProperty("zone");
+        stored.zone = recordedZone == null ? null : recordedZone.trim();
         LocalDate firstExactDay = stored.trackingSince == null
                 ? null : stored.trackingSince.atZone(zone).toLocalDate().plusDays(1);
         stored.history = new DayHistory(created, firstExactDay, zone);
@@ -137,8 +139,8 @@ final class StatisticsFiles {
 
     /**
      * Writes the files of the given years, then {@code info.properties}, then {@code statistics.properties}, which
-     * is the commit: another reader sees the new generation only after the rest is there. The generation and the
-     * totals written to {@code info.properties} are set in {@code stored} too.
+     * is the commit: another reader sees the new generation only after the rest is there. The generation, the totals
+     * written to {@code info.properties} and the zone are set in {@code stored} too.
      */
     void write(StoredStatistics stored, Set<Integer> years, LocalDate today) throws IOException {
         DayHistory history = stored.history;
@@ -179,6 +181,7 @@ final class StatisticsFiles {
         stored.generation = generation;
         stored.infoFiles = files;
         stored.infoBytes = bytes;
+        stored.zone = zone.getId();
     }
 
     /**

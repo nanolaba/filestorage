@@ -105,6 +105,7 @@ public class FileStorage implements IStorage, AutoCloseable {
     private ZoneId statisticsZone = ZoneId.systemDefault();
     private Duration statisticsFlushInterval = Duration.ofSeconds(5);
     private LocalTime rebuildTime = LocalTime.of(3, 0);
+    private Duration rebuildDelayAfterInit = Duration.ofMinutes(1);
     private Duration temporaryFileMaxAge = Duration.ofDays(1);
     private volatile boolean directorySyncFailed;
     private volatile FileStorageInfo storageInfo;
@@ -198,7 +199,7 @@ public class FileStorage implements IStorage, AutoCloseable {
         checkLayout(root);
         FileStorageInfo info = new FileStorageInfo(root.normalize(), clock, statisticsZone);
         if (trackStatistics) {
-            info.startTracking(statisticsFlushInterval, rebuildTime, this::rebuild);
+            info.startTracking(statisticsFlushInterval, rebuildTime, rebuildDelayAfterInit, this::rebuildUnlessWalking);
         }
         FileStorageInfo previous = storageInfo;
         storageInfo = info;
@@ -272,7 +273,8 @@ public class FileStorage implements IStorage, AutoCloseable {
      * the temporary files of saves cut off by a killed process, those not written for
      * {@link #setTemporaryFileMaxAge the maximum age} by the time of the file system; and writes the statistics, where
      * the counts of the stored files are replaced with what it found and the deletions, which it can't see, stay.
-     * Also without {@link #setTrackStatistics tracking}, as an explicit request.
+     * Also without {@link #setTrackStatistics tracking}, as an explicit request; with it the storage also walks by
+     * itself, see {@link #setRebuildTime}.
      * <p>
      * It runs while the storage is in use: a file saved during the walk is left to the counters of the instance that
      * saved it. What it can count wrong is limited to the changes during the walk, deletes of files it has not
@@ -283,13 +285,35 @@ public class FileStorage implements IStorage, AutoCloseable {
     public void rebuild() throws StorageException {
         FileStorageInfo info = info();
         Path root = root();
-        ReentrantLock walking = WALKS.computeIfAbsent(root.normalize(), key -> new ReentrantLock());
+        ReentrantLock walking = walkLock(root);
         walking.lock();
         try {
             walk(info, root);
         } finally {
             walking.unlock();
         }
+    }
+
+    /**
+     * The walk the statistics run by themselves: for the statistics {@code info}, which {@link #init()} may not have
+     * published yet, and skipped if another walk of the root is running in this process.
+     */
+    private boolean rebuildUnlessWalking(FileStorageInfo info) throws StorageException {
+        Path root = root();
+        ReentrantLock walking = walkLock(root);
+        if (!walking.tryLock()) {
+            return false;
+        }
+        try {
+            walk(info, root);
+            return true;
+        } finally {
+            walking.unlock();
+        }
+    }
+
+    private static ReentrantLock walkLock(Path root) {
+        return WALKS.computeIfAbsent(root.normalize(), key -> new ReentrantLock());
     }
 
     private void walk(FileStorageInfo info, Path root) throws StorageException {
@@ -765,10 +789,25 @@ public class FileStorage implements IStorage, AutoCloseable {
 
     /**
      * The time of day, in the {@link #setStatisticsZone zone of the statistics}, at which a storage that tracks
-     * statistics walks its tree; 03:00 by default, {@code null} for no automatic walks.
+     * statistics walks its tree in the background (see {@link #rebuild()}); 03:00 by default. It also walks a minute
+     * after {@link #init()} if it missed a walk: the last one is more than a day old, the statistics are damaged or a
+     * version without them has written the root since. These automatic walks of a root run at most once in 20 hours,
+     * whichever instance or process runs them, and not while another walk of the root runs in this process.
+     * {@code null} for no automatic walks at all.
      */
     public void setRebuildTime(LocalTime rebuildTime) {
         this.rebuildTime = rebuildTime;
+    }
+
+    /**
+     * How long after {@link #init()} a storage that missed its walk walks its tree; a minute by default, so the walk
+     * doesn't compete with the start of the application.
+     */
+    void setRebuildDelayAfterInit(Duration rebuildDelayAfterInit) {
+        if (rebuildDelayAfterInit == null || rebuildDelayAfterInit.isNegative()) {
+            throw new IllegalArgumentException("Not a delay: " + rebuildDelayAfterInit);
+        }
+        this.rebuildDelayAfterInit = rebuildDelayAfterInit;
     }
 
     /**
