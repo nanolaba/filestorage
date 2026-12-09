@@ -12,7 +12,7 @@ import java.security.MessageDigest;
  * and leaves it open: the storage that hands it to a writer closes the target itself, and many wrappers, such as a
  * ZipOutputStream, close the stream under them.
  * <p>
- * For the storages of this library; not a part of their API.
+ * Used by the storages of this library; not part of its API, and may change in any release.
  */
 public final class HashingOutputStream extends FilterOutputStream {
 
@@ -20,6 +20,11 @@ public final class HashingOutputStream extends FilterOutputStream {
     private long count;
     private boolean closed;
 
+    /**
+     * Passes what is written to the target.
+     *
+     * @param out the target, which {@link #close()} leaves open
+     */
     public HashingOutputStream(OutputStream out) {
         super(out);
     }
@@ -63,6 +68,8 @@ public final class HashingOutputStream extends FilterOutputStream {
 
     /**
      * What was written; call it once, when the writing is over.
+     *
+     * @return the number of bytes written and their SHA-256
      */
     public SaveResult result() {
         return new SaveResult(count, Sha256.hex(digest));

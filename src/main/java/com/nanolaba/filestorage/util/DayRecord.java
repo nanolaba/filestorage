@@ -6,7 +6,16 @@ package com.nanolaba.filestorage.util;
  * measure of the volume (-1 if none). The counts of {@code kept} may be negative while a change is not yet matched by
  * a walk of the storage.
  * <p>
- * For the storages of this library; not a part of their API.
+ * Used by the storages of this library; not part of its API, and may change in any release.
+ *
+ * @param keptFiles    versions saved that day that are still stored
+ * @param keptBytes    their size
+ * @param goneFiles    versions saved that day that are deleted or replaced since
+ * @param goneBytes    their size
+ * @param removedFiles versions deleted or replaced that day
+ * @param removedBytes their size
+ * @param volumeTotal  size of the volume, the last measure of the day, or -1 if there was none
+ * @param volumeFree   free space on the volume, the last measure of the day, or -1 if there was none
  */
 public record DayRecord(long keptFiles, long keptBytes, long goneFiles, long goneBytes,
                         long removedFiles, long removedBytes, long volumeTotal, long volumeFree) {

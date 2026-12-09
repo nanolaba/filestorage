@@ -15,7 +15,7 @@ import java.util.TreeMap;
  * The records of all days of a storage, with the time of its creation, the first day that is known exactly and the
  * opening balance (files counted before the first walk of the storage). Not thread-safe.
  * <p>
- * For the storages of this library; not a part of their API.
+ * Used by the storages of this library; not part of its API, and may change in any release.
  */
 public final class DayHistory {
 
@@ -27,7 +27,11 @@ public final class DayHistory {
     private long openingBytes;
 
     /**
+     * A history without records and without an opening balance.
+     *
+     * @param created       when the storage was created
      * @param firstExactDay the first day whose records count the deleted versions too; null if there is none
+     * @param zone          the time zone in which the days begin and end
      */
     public DayHistory(Instant created, LocalDate firstExactDay, ZoneId zone) {
         this.created = created;
@@ -35,53 +39,108 @@ public final class DayHistory {
         this.zone = zone;
     }
 
+    /**
+     * When the storage was created.
+     *
+     * @return the time of creation
+     */
     public Instant created() {
         return created;
     }
 
-    /** Moves the creation time back to {@code earliest}; a later time is ignored. */
+    /**
+     * Moves the creation time back to {@code earliest}; a later time is ignored.
+     *
+     * @param earliest the time of the earliest file found
+     */
     public void lowerCreated(Instant earliest) {
         if (earliest.isBefore(created)) {
             created = earliest;
         }
     }
 
+    /**
+     * The first day whose records count the deleted versions too.
+     *
+     * @return the day, or {@code null} if there is none
+     */
     public LocalDate firstExactDay() {
         return firstExactDay;
     }
 
+    /**
+     * The time zone in which the days begin and end.
+     *
+     * @return the zone
+     */
     public ZoneId zone() {
         return zone;
     }
 
+    /**
+     * The files of the opening balance: counted before the first walk, as the totals an older version wrote.
+     *
+     * @return the number of files, see {@link #setOpening}
+     */
     public long openingFiles() {
         return openingFiles;
     }
 
+    /**
+     * The bytes of the opening balance.
+     *
+     * @return the number of bytes, see {@link #setOpening}
+     */
     public long openingBytes() {
         return openingBytes;
     }
 
+    /**
+     * Sets the opening balance: the totals of the files counted before the first walk, which add to the
+     * {@code kept} counts of the days until {@link #replaceKept} spends them.
+     *
+     * @param files the number of files
+     * @param bytes their size
+     */
     public void setOpening(long files, long bytes) {
         openingFiles = files;
         openingBytes = bytes;
     }
 
+    /**
+     * The records by day.
+     *
+     * @return an unmodifiable view of the records, oldest first
+     */
     public SortedMap<LocalDate, DayRecord> days() {
         return Collections.unmodifiableSortedMap(days);
     }
 
+    /**
+     * Sets the record of a day, replacing the one it had.
+     *
+     * @param day    the day
+     * @param record its record
+     */
     public void put(LocalDate day, DayRecord record) {
         days.put(day, record);
     }
 
     /**
      * Drops the records of the days after {@code day}, as a clock that ran ahead left them.
+     *
+     * @param day the last day to keep
      */
     public void removeAfter(LocalDate day) {
         days.tailMap(day, false).clear();
     }
 
+    /**
+     * Adds the changes to the records of their days: the counts are added, and a measure of the volume replaces the
+     * one the day had.
+     *
+     * @param changes the changes to add
+     */
     public void apply(DayChanges changes) {
         changes.days().forEach((day, delta) -> days.merge(day, delta, DayRecord::plus));
     }
@@ -89,6 +148,9 @@ public final class DayHistory {
     /**
      * Sets {@code kept} of every day to what the walk measured plus what changed since it began; {@code gone},
      * {@code removed} and the volume stay. The opening balance is spent.
+     *
+     * @param measured  the stored versions the walk found, by the day of their modification time
+     * @param sinceWalk the changes counted since the walk began
      */
     public void replaceKept(DayChanges measured, DayChanges sinceWalk) {
         TreeMap<LocalDate, DayRecord> all = new TreeMap<>(days);
@@ -104,6 +166,12 @@ public final class DayHistory {
         openingBytes = 0;
     }
 
+    /**
+     * The number of files now: the opening balance plus the {@code kept} files of every day.
+     *
+     * @param pending changes not yet in the records, counted as if they were
+     * @return the number of files, never negative
+     */
     public long files(DayChanges pending) {
         long sum = openingFiles;
         for (DayRecord record : with(pending).values()) {
@@ -112,6 +180,12 @@ public final class DayHistory {
         return Math.max(0, sum);
     }
 
+    /**
+     * The total size of the files now: the opening balance plus the {@code kept} bytes of every day.
+     *
+     * @param pending changes not yet in the records, counted as if they were
+     * @return the number of bytes, never negative
+     */
     public long bytes(DayChanges pending) {
         long sum = openingBytes;
         for (DayRecord record : with(pending).values()) {
@@ -123,6 +197,12 @@ public final class DayHistory {
     /**
      * The days from {@code from} to {@code to}, cut to the creation of the storage and to {@code today}. The days
      * before {@code from} still count in the totals.
+     *
+     * @param from    the first day wanted
+     * @param to      the last day wanted, included
+     * @param today   the current day, after which no day is given
+     * @param pending changes not yet in the records, counted as if they were
+     * @return one record for every day in the range, oldest first, without gaps
      */
     public List<DayInfo> days(LocalDate from, LocalDate to, LocalDate today, DayChanges pending) {
         SortedMap<LocalDate, DayRecord> all = with(pending);
@@ -147,6 +227,11 @@ public final class DayHistory {
         return result;
     }
 
+    /**
+     * A copy of the history, which changes apart from this one.
+     *
+     * @return the copy
+     */
     public DayHistory copy() {
         DayHistory copy = new DayHistory(created, firstExactDay, zone);
         copy.days.putAll(days);

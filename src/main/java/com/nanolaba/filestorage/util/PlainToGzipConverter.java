@@ -37,31 +37,72 @@ public class PlainToGzipConverter {
     private String sourceFileExtension = "dt";
     private String destFileExtension = "gz";
 
+    /**
+     * A converter with the defaults, from {@code .dt} to {@code .gz}: set the {@link #setRootFolder root folder},
+     * then call {@link #startConversion()}.
+     */
+    public PlainToGzipConverter() {
+    }
+
+    /**
+     * The root directory of the storage to convert.
+     *
+     * @return the directory, see {@link #setRootFolder}
+     */
     public String getRootFolder() {
         return rootFolder;
     }
 
+    /**
+     * The root directory of the storage to convert, as the {@link com.nanolaba.filestorage.plain.FileStorage} has
+     * it; required.
+     *
+     * @param rootFolder the path of the directory
+     */
     public void setRootFolder(String rootFolder) {
         this.rootFolder = rootFolder;
     }
 
+    /**
+     * The extension of the files to convert.
+     *
+     * @return the extension without the dot, see {@link #setSourceFileExtension}
+     */
     public String getSourceFileExtension() {
         return sourceFileExtension;
     }
 
+    /**
+     * The extension of the files to convert, without the dot; {@code dt} by default.
+     *
+     * @param sourceFileExtension the extension without the dot
+     */
     public void setSourceFileExtension(String sourceFileExtension) {
         this.sourceFileExtension = sourceFileExtension;
     }
 
+    /**
+     * The extension of the converted files.
+     *
+     * @return the extension without the dot, see {@link #setDestFileExtension}
+     */
     public String getDestFileExtension() {
         return destFileExtension;
     }
 
+    /**
+     * The extension of the converted files, without the dot; {@code gz} by default.
+     *
+     * @param destFileExtension the extension without the dot
+     */
     public void setDestFileExtension(String destFileExtension) {
         this.destFileExtension = destFileExtension;
     }
 
     /**
+     * The extension of the files to convert.
+     *
+     * @return the extension without the dot
      * @deprecated misspelt: use {@link #getSourceFileExtension()}
      */
     @Deprecated
@@ -70,6 +111,9 @@ public class PlainToGzipConverter {
     }
 
     /**
+     * The extension of the files to convert.
+     *
+     * @param sourceFileExtension the extension without the dot
      * @deprecated misspelt: use {@link #setSourceFileExtension(String)}
      */
     @Deprecated
@@ -78,6 +122,9 @@ public class PlainToGzipConverter {
     }
 
     /**
+     * The extension of the converted files.
+     *
+     * @return the extension without the dot
      * @deprecated misspelt: use {@link #getDestFileExtension()}
      */
     @Deprecated
@@ -86,6 +133,9 @@ public class PlainToGzipConverter {
     }
 
     /**
+     * The extension of the converted files.
+     *
+     * @param destFileExtension the extension without the dot
      * @deprecated misspelt: use {@link #setDestFileExtension(String)}
      */
     @Deprecated
@@ -93,34 +143,63 @@ public class PlainToGzipConverter {
         setDestFileExtension(destFileExtension);
     }
 
+    /**
+     * The compression level of the converted files.
+     *
+     * @return the level, see {@link #setCompressionLevel}
+     */
     public int getCompressionLevel() {
         return compressionLevel;
     }
 
     /**
-     * See {@link com.nanolaba.filestorage.gzip.GzipProxyStorage#setCompressionLevel(int)}.
+     * The compression level of the converted files; {@link Deflater#DEFAULT_COMPRESSION} by default. See
+     * {@link com.nanolaba.filestorage.gzip.GzipProxyStorage#setCompressionLevel(int)}.
+     *
+     * @param compressionLevel from 0 to 9, or -1 for the default; another value fails the conversion of the first
+     *                         file with an {@link IllegalArgumentException}
      */
     public void setCompressionLevel(int compressionLevel) {
         this.compressionLevel = compressionLevel;
     }
 
+    /**
+     * Whether a file whose first buffer does not compress is stored without compressing.
+     *
+     * @return {@code true} if it is, see {@link #setSkipIncompressible}
+     */
     public boolean isSkipIncompressible() {
         return skipIncompressible;
     }
 
     /**
-     * See {@link com.nanolaba.filestorage.gzip.GzipProxyStorage#setSkipIncompressible(boolean)}.
+     * Whether a file whose first buffer does not compress is stored without compressing; on by default. See
+     * {@link com.nanolaba.filestorage.gzip.GzipProxyStorage#setSkipIncompressible(boolean)}.
+     *
+     * @param skipIncompressible {@code true} to store an incompressible file without compressing it
      */
     public void setSkipIncompressible(boolean skipIncompressible) {
         this.skipIncompressible = skipIncompressible;
     }
 
+    /**
+     * Converts every file with the source extension under the root folder, in every subdirectory, then switches
+     * the data file extension kept in {@link StorageLayout#FILENAME} to the destination one, if the root has that
+     * file. A root that doesn't exist has nothing to convert: the method returns without an error.
+     *
+     * @throws IOException if a file can't be converted or deleted, or changed while it was converted; the files
+     *                     converted so far stay converted, the others stay as they were, and running it again goes on
+     * @throws NullPointerException if the root folder is not set
+     */
     public void startConversion() throws IOException {
         convertFolder(new File(rootFolder));
         changeLayout(Paths.get(rootFolder));
     }
 
     /**
+     * Converts every file under the root folder, as {@link #startConversion()} does.
+     *
+     * @throws IOException if a file can't be converted, see {@link #startConversion()}
      * @deprecated misspelt: use {@link #startConversion()}
      */
     @Deprecated
@@ -140,6 +219,12 @@ public class PlainToGzipConverter {
         }
     }
 
+    /**
+     * Converts the files with the source extension in a folder and in all its subfolders.
+     *
+     * @param folder the folder; nothing is done if it is not a directory
+     * @throws IOException if a file can't be converted, see {@link #convertFile}
+     */
     protected void convertFolder(File folder) throws IOException {
         File[] files = folder.listFiles();
         if (files != null) {
@@ -153,6 +238,14 @@ public class PlainToGzipConverter {
         }
     }
 
+    /**
+     * Converts one file: writes its gzip to a temporary file next to it, forces it to the disk, gives it the
+     * modification time of the original, renames it over the {@link #createNewFile target} and deletes the original.
+     *
+     * @param file a file with the source extension
+     * @throws IOException if the file can't be read or the target written, the original changed while it was
+     *                     converted, or it can't be deleted; the original stays then
+     */
     protected void convertFile(File file) throws IOException {
         BasicFileAttributes before = Files.readAttributes(file.toPath(), BasicFileAttributes.class);
         Path target = createNewFile(file).toPath();
@@ -184,7 +277,13 @@ public class PlainToGzipConverter {
     }
 
     /**
-     * Tries for about 10 seconds: an antivirus or an indexer may hold a file that has just been read.
+     * Deletes the original of a converted file. Tries for about 10 seconds: an antivirus or an indexer may hold a
+     * file that has just been read.
+     *
+     * @param file the original file
+     * @return {@code true} if the file is gone, {@code false} if it is still there after the last try or the thread
+     *         was interrupted
+     * @throws IOException not thrown here; declared for a subclass
      */
     protected boolean deleteOldFile(File file) throws IOException {
         for (int attempt = 1; ; attempt++) {
@@ -203,6 +302,13 @@ public class PlainToGzipConverter {
         }
     }
 
+    /**
+     * The converted file of an original: its absolute path with the destination extension in place of the source
+     * one. Creates nothing.
+     *
+     * @param file the original file
+     * @return the target file
+     */
     protected File createNewFile(File file) {
         String fileName = file.getAbsolutePath();
         return new File(fileName.substring(0, fileName.length() - sourceFileExtension.length()) + destFileExtension);
