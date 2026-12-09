@@ -743,8 +743,7 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
             first = history.days().firstKey();
         }
         Set<Integer> years = new TreeSet<>();
-        years.add(today.getYear());
-        for (int year = first.getYear(); year < today.getYear(); year++) {
+        for (int year = Math.min(first.getYear(), today.getYear()); year <= today.getYear(); year++) {
             years.add(year);
         }
         return years;
