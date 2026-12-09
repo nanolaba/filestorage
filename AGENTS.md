@@ -23,7 +23,7 @@ mvn test                                              # JUnit, then pitest with 
 mvn test -Dpit.skip=true                              # JUnit only, about 40 s
 mvn test -Dpit.skip=true -Dtest=GzipProxyStorageTest  # one test class
 mvn test -Dpit.skip=true -Dtest=FileStorageTest#savedFileIsReadBack
-mvn test -Dpit.targetClasses='com.nanolaba.filestorage.gzip.*' -Dpit.targetTests='com.nanolaba.filestorage.gzip.*'
+mvn test -DtargetClasses='com.nanolaba.filestorage.gzip.*' -DtargetTests='com.nanolaba.filestorage.gzip.*'   # one package, comma-separated globs
 mvn test -Dpit.skip=true -Dfilestorage.largeFileMb=4200 -Dtest='*FileStorage*Test#largeFileIsReadBackUnchanged'   # a file over 4 GB, minutes
 mvn verify -Dgpg.skip=true -Dcheck=true               # what CI runs: jars, Javadoc, generated docs checked
 mvn deploy                                            # release to Maven Central (GPG key, server id central)
