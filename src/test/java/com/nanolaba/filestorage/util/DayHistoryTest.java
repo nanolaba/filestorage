@@ -10,6 +10,7 @@ import java.time.ZoneId;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DayHistoryTest {
@@ -121,6 +122,26 @@ class DayHistoryTest {
         assertEquals(8, history.days().get(D2).keptBytes());
     }
 
+    /**
+     * A walk can find files of a day the history has no record of, and saves during the walk can add another.
+     */
+    @Test
+    void replaceKeptAddsTheDaysItHasNoRecordOf() {
+        LocalDate before = D1.minusDays(1);
+        LocalDate after = D3.plusDays(1);
+        DayChanges measured = new DayChanges();
+        measured.saved(before, 4);
+        DayChanges since = new DayChanges();
+        since.saved(after, 6);
+
+        history.replaceKept(measured, since);
+
+        assertEquals(List.of(before, D1, D2, D3, after), List.copyOf(history.days().keySet()));
+        assertEquals(new DayRecord(1, 4, 0, 0, 0, 0, -1, -1), history.days().get(before));
+        assertEquals(new DayRecord(1, 6, 0, 0, 0, 0, -1, -1), history.days().get(after));
+        assertEquals(new DayRecord(0, 0, 1, 3, 1, 5, -1, -1), history.days().get(D2));
+    }
+
     @Test
     void derivedValuesAreNeverNegative() {
         DayHistory h = new DayHistory(CREATED, D1, UTC);
@@ -151,6 +172,81 @@ class DayHistoryTest {
         assertEquals(CREATED, history.created());
         history.lowerCreated(CREATED.minusSeconds(60));
         assertEquals(CREATED.minusSeconds(60), history.created());
+    }
+
+    @Test
+    void withoutAFirstExactDayNoDayIsExact() {
+        DayHistory h = new DayHistory(CREATED, null, UTC);
+        DayChanges c = new DayChanges();
+        c.saved(D1, 4);
+        h.apply(c);
+
+        assertEquals(List.of(new DayInfo(D1, 1, 4, 0, 0, 1, 4, -1, -1, false)), h.days(D1, D1, D1, new DayChanges()));
+        assertNull(h.firstExactDay());
+    }
+
+    /**
+     * A walk can find files of days before the creation known so far; they count in the totals of every day.
+     */
+    @Test
+    void daysBeforeTheCreationStillCount() {
+        DayHistory h = new DayHistory(Instant.parse("2026-03-02T09:00:00Z"), D1, UTC);
+        DayChanges c = new DayChanges();
+        c.saved(D1, 4);
+        c.saved(D2, 1);
+        h.apply(c);
+
+        assertEquals(List.of(new DayInfo(D2, 1, 1, 0, 0, 2, 5, -1, -1, true)),
+                h.days(LocalDate.MIN, LocalDate.MAX, D2, new DayChanges()));
+    }
+
+    @Test
+    void theDaysBeforeTheFirstRecordAreListedFromTheCreation() {
+        DayHistory h = new DayHistory(CREATED, D1, UTC);
+        DayChanges c = new DayChanges();
+        c.saved(D3, 4);
+        h.apply(c);
+
+        assertEquals(List.of(
+                        new DayInfo(D1, 0, 0, 0, 0, 0, 0, -1, -1, true),
+                        new DayInfo(D2, 0, 0, 0, 0, 0, 0, -1, -1, true),
+                        new DayInfo(D3, 1, 4, 0, 0, 1, 4, -1, -1, true)),
+                h.days(LocalDate.MIN, LocalDate.MAX, D3, new DayChanges()));
+    }
+
+    @Test
+    void anEmptyHistoryListsEveryDayFromTheCreation() {
+        DayHistory h = new DayHistory(CREATED, D1, UTC);
+
+        assertEquals(List.of(
+                        new DayInfo(D1, 0, 0, 0, 0, 0, 0, -1, -1, true),
+                        new DayInfo(D2, 0, 0, 0, 0, 0, 0, -1, -1, true)),
+                h.days(LocalDate.MIN, LocalDate.MAX, D2, new DayChanges()));
+    }
+
+    @Test
+    void theDaysAfterADayAreDropped() {
+        history.removeAfter(D2);
+
+        assertEquals(List.of(D1, D2), List.copyOf(history.days().keySet()));
+    }
+
+    @Test
+    void aCopyHasEverythingAndIsIndependent() {
+        history.setOpening(10, 100);
+
+        DayHistory copy = history.copy();
+
+        assertEquals(history.created(), copy.created());
+        assertEquals(D2, copy.firstExactDay());
+        assertEquals(UTC, copy.zone());
+        assertEquals(10, copy.openingFiles());
+        assertEquals(100, copy.openingBytes());
+        assertEquals(history.days(), copy.days());
+        assertEquals(history.days(D1, D3, D3, new DayChanges()), copy.days(D1, D3, D3, new DayChanges()));
+
+        copy.put(D3, DayRecord.EMPTY);
+        assertEquals(new DayRecord(0, 0, 0, 0, 1, 3, -1, -1), history.days().get(D3));
     }
 
     @Test

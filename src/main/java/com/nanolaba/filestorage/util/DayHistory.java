@@ -153,14 +153,12 @@ public final class DayHistory {
      * @param sinceWalk the changes counted since the walk began
      */
     public void replaceKept(DayChanges measured, DayChanges sinceWalk) {
-        TreeMap<LocalDate, DayRecord> all = new TreeMap<>(days);
-        measured.days().keySet().forEach(day -> all.putIfAbsent(day, DayRecord.EMPTY));
-        sinceWalk.days().keySet().forEach(day -> all.putIfAbsent(day, DayRecord.EMPTY));
-        days.clear();
-        all.forEach((day, record) -> {
+        measured.days().keySet().forEach(day -> days.putIfAbsent(day, DayRecord.EMPTY));
+        sinceWalk.days().keySet().forEach(day -> days.putIfAbsent(day, DayRecord.EMPTY));
+        days.replaceAll((day, record) -> {
             DayRecord m = measured.days().getOrDefault(day, DayRecord.EMPTY);
             DayRecord s = sinceWalk.days().getOrDefault(day, DayRecord.EMPTY);
-            days.put(day, record.withKept(m.keptFiles() + s.keptFiles(), m.keptBytes() + s.keptBytes()));
+            return record.withKept(m.keptFiles() + s.keptFiles(), m.keptBytes() + s.keptBytes());
         });
         openingFiles = 0;
         openingBytes = 0;
