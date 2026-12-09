@@ -9,6 +9,11 @@ public class StorageFileNotFoundException extends StorageException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * A failure for the missing file with this id.
+     *
+     * @param fileId the id of the missing file
+     */
     public StorageFileNotFoundException(Long fileId) {
         super("The file for id '" + fileId + "' does not exist", fileId);
     }

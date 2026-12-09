@@ -12,6 +12,8 @@ public interface StagedSave extends AutoCloseable {
 
     /**
      * What was read from the input: known once the file is staged.
+     *
+     * @return the number of bytes read from the input and their SHA-256
      */
     SaveResult getResult();
 
@@ -19,6 +21,7 @@ public interface StagedSave extends AutoCloseable {
      * Makes the staged file the current version of its id, replacing the previous one, as {@link IStorage#save}
      * would. If it fails, the previous version stays and the staged file can still be discarded.
      *
+     * @throws StorageException if the staged file can't replace the previous version
      * @throws IllegalStateException if it is committed or discarded already
      */
     void commit() throws StorageException;

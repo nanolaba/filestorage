@@ -1,0 +1,10 @@
+/**
+ * A store of files ("blobs") identified by a {@code Long} id: the {@link com.nanolaba.filestorage.IStorage} contract,
+ * what a save returns, the statistics of a storage and its exceptions.
+ * <p>
+ * The storages are in the subpackages: {@link com.nanolaba.filestorage.plain.FileStorage} keeps every file as a file
+ * on disk, {@link com.nanolaba.filestorage.plain.ReadOnlyFileStorage} reads a root another process writes,
+ * {@link com.nanolaba.filestorage.gzip.GzipProxyStorage} keeps the files gzip-compressed in another storage and
+ * {@link com.nanolaba.filestorage.memory.MemoryStorage} keeps them in memory.
+ */
+package com.nanolaba.filestorage;
