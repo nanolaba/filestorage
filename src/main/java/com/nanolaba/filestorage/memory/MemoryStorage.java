@@ -80,6 +80,12 @@ public class MemoryStorage implements IStorage {
         }
     };
 
+    /**
+     * An empty storage, created now by the clock of the system, whose days are those of the system zone.
+     */
+    public MemoryStorage() {
+    }
+
     private DayHistory newHistory() {
         Instant created = clock.instant();
         return new DayHistory(created, created.atZone(clock.getZone()).toLocalDate(), clock.getZone());
@@ -88,6 +94,9 @@ public class MemoryStorage implements IStorage {
     /**
      * Sets the clock that dates the files and gives the time zone of the days. The storage counts its creation from
      * the moment of this call and forgets what it kept before, so set it before saving anything; for tests.
+     *
+     * @param clock the clock and the zone of the statistics
+     * @throws NullPointerException if it is {@code null}
      */
     public void setClock(Clock clock) {
         synchronized (historyLock) {

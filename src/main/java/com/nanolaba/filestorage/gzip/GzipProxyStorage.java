@@ -43,18 +43,47 @@ public class GzipProxyStorage implements IStorage {
     private IStorage originalStorage;
     private IStorage filesizeStorage;
 
+    /**
+     * A storage with the defaults: set the {@link #setOriginalStorage original storage}, then call {@link #init()}.
+     */
+    public GzipProxyStorage() {
+    }
+
+    /**
+     * The storage that keeps the compressed files.
+     *
+     * @return the original storage, see {@link #setOriginalStorage}
+     */
     public IStorage getOriginalStorage() {
         return originalStorage;
     }
 
+    /**
+     * The storage that keeps the compressed files; required. A {@link com.nanolaba.filestorage.plain.FileStorage}
+     * there usually has the data file extension {@code gz}. This storage neither initializes nor closes it.
+     *
+     * @param originalStorage the storage of the compressed files
+     */
     public void setOriginalStorage(IStorage originalStorage) {
         this.originalStorage = originalStorage;
     }
 
+    /**
+     * The size of the buffers that read, compress and decompress.
+     *
+     * @return the size in bytes, see {@link #setBufferSize}
+     */
     public int getBufferSize() {
         return bufferSize;
     }
 
+    /**
+     * The size of the buffers that read, compress and decompress; 64 KB by default. The first buffer of a save is
+     * also the sample that decides whether the file is {@link #setSkipIncompressible incompressible}.
+     *
+     * @param bufferSize the size in bytes, positive
+     * @throws IllegalArgumentException if it is not positive
+     */
     public void setBufferSize(int bufferSize) {
         if (bufferSize <= 0) {
             throw new IllegalArgumentException("The buffer size must be positive: " + bufferSize);
@@ -62,14 +91,24 @@ public class GzipProxyStorage implements IStorage {
         this.bufferSize = bufferSize;
     }
 
+    /**
+     * The compression level of the saved files.
+     *
+     * @return the level, see {@link #setCompressionLevel}
+     */
     public int getCompressionLevel() {
         return compressionLevel;
     }
 
     /**
-     * From {@link Deflater#BEST_SPEED} (1) to {@link Deflater#BEST_COMPRESSION} (9); the default is
-     * {@link Deflater#DEFAULT_COMPRESSION}, which is 6. Level 9 compresses text about 3 times slower than level 6
-     * for files 5% smaller. Files saved with any level are read the same way.
+     * The compression level of the saved files: from {@link Deflater#BEST_SPEED} (1) to
+     * {@link Deflater#BEST_COMPRESSION} (9); the default is {@link Deflater#DEFAULT_COMPRESSION}, which is 6. Level 9
+     * compresses text about 3 times slower than level 6 for files 5% smaller. Files saved with any level are read the
+     * same way.
+     *
+     * @param compressionLevel from 1 to 9, {@link Deflater#DEFAULT_COMPRESSION} (-1), or
+     *                         {@link Deflater#NO_COMPRESSION} (0) to store the files without compressing them
+     * @throws IllegalArgumentException if it is not from -1 to 9
      */
     public void setCompressionLevel(int compressionLevel) {
         if (compressionLevel < Deflater.DEFAULT_COMPRESSION || compressionLevel > Deflater.BEST_COMPRESSION) {
@@ -78,6 +117,11 @@ public class GzipProxyStorage implements IStorage {
         this.compressionLevel = compressionLevel;
     }
 
+    /**
+     * Whether a file whose first buffer does not compress is stored without compressing.
+     *
+     * @return {@code true} if it is, see {@link #setSkipIncompressible}
+     */
     public boolean isSkipIncompressible() {
         return skipIncompressible;
     }
@@ -86,6 +130,9 @@ public class GzipProxyStorage implements IStorage {
      * Whether a file whose first {@link #setBufferSize buffer} does not compress, such as a JPEG, a ZIP or an
      * office document, is stored without compressing, which saves the CPU for no loss of space. On by default.
      * The stored file is a standard gzip either way, read by every version.
+     *
+     * @param skipIncompressible {@code true} to store a file whose first buffer compresses by less than 3% without
+     *                           compressing it; see {@link GzipCompressingInputStream}
      */
     public void setSkipIncompressible(boolean skipIncompressible) {
         this.skipIncompressible = skipIncompressible;
@@ -95,14 +142,33 @@ public class GzipProxyStorage implements IStorage {
         return new GzipCompressingInputStream(in, compressionLevel, bufferSize, skipIncompressible);
     }
 
+    /**
+     * The storage that keeps the uncompressed sizes of the files.
+     *
+     * @return the filesize storage, or {@code null} if there is none, see {@link #setFilesizeStorage}
+     */
     public IStorage getFilesizeStorage() {
         return filesizeStorage;
     }
 
+    /**
+     * The storage that keeps the uncompressed size of every file, as decimal text under the same id, so that
+     * {@link #size} doesn't decompress the file each time; optional, {@code null} by default. Over a read-only root it
+     * may be read-only too: then {@code size()} finds a missing size by decompressing and doesn't keep it. This
+     * storage neither initializes nor closes it.
+     *
+     * @param filesizeStorage the storage of the sizes, or {@code null} for none
+     */
     public void setFilesizeStorage(IStorage filesizeStorage) {
         this.filesizeStorage = filesizeStorage;
     }
 
+    /**
+     * Checks the settings; call it once they are set. It doesn't initialize the original storage or the filesize
+     * storage.
+     *
+     * @throws IllegalStateException if the original storage is not set
+     */
     public void init() {
         if (originalStorage == null) {
             throw new IllegalStateException("The original storage is not set");
@@ -115,7 +181,12 @@ public class GzipProxyStorage implements IStorage {
     }
 
     /**
-     * Compresses the stream into the original storage as it is read, on the calling thread.
+     * {@inheritDoc}
+     * <p>
+     * Compresses the stream into the original storage as it is read, on the calling thread. The result counts and
+     * hashes the uncompressed bytes.
+     *
+     * @throws NullPointerException if {@code id} is {@code null}
      */
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
@@ -152,8 +223,13 @@ public class GzipProxyStorage implements IStorage {
     }
 
     /**
+     * {@inheritDoc}
+     * <p>
      * Compresses what the writer writes into the original storage, on the calling thread. Unlike {@link #save} it
      * compresses everything, {@link #setSkipIncompressible incompressible} or not.
+     *
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws UnsupportedOperationException if the original storage can't save from a writer
      */
     @Override
     public SaveResult write(Long id, ContentWriter writer) throws StorageException {
@@ -209,8 +285,13 @@ public class GzipProxyStorage implements IStorage {
     }
 
     /**
+     * {@inheritDoc}
+     * <p>
      * Compresses the stream into a file staged in the original storage. The commit replaces the file and keeps its
      * size as one step for the id, like {@link #save}.
+     *
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws UnsupportedOperationException if the original storage can't stage a file
      */
     @Override
     public StagedSave stage(Long id, InputStream in) throws StorageException {

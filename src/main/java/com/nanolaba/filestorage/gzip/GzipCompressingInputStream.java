@@ -48,19 +48,35 @@ public final class GzipCompressingInputStream extends InputStream {
     private boolean closed;
 
     /**
+     * A stream that compresses the whole source, compressible or not.
+     *
+     * @param source           the stream to compress; closed with this one
      * @param compressionLevel from {@link Deflater#NO_COMPRESSION} to {@link Deflater#BEST_COMPRESSION}, or
      *                         {@link Deflater#DEFAULT_COMPRESSION}
      * @param bufferSize       how many bytes of the source are read at once
+     * @throws IllegalArgumentException if {@code bufferSize} is not positive or {@code compressionLevel} is not a
+     *                                  level
+     * @throws NullPointerException if {@code source} is {@code null}
      */
     public GzipCompressingInputStream(InputStream source, int compressionLevel, int bufferSize) {
         this(source, compressionLevel, bufferSize, false);
     }
 
     /**
+     * A stream that can store an incompressible source without compressing it.
+     *
+     * @param source             the stream to compress; closed with this one
+     * @param compressionLevel   from {@link Deflater#NO_COMPRESSION} to {@link Deflater#BEST_COMPRESSION}, or
+     *                           {@link Deflater#DEFAULT_COMPRESSION}
+     * @param bufferSize         how many bytes of the source are read at once
      * @param skipIncompressible whether to store the source without compressing it when its first buffer does not
      *                           compress by at least {@value #MIN_SAVING_PERCENT}%, as a JPEG, a ZIP or an office
      *                           document: deflating them costs CPU for nothing. The first buffer is then read whole
-     *                           before anything is given. The result is a standard gzip either way.
+     *                           before any of it is compressed; one of less than 4 KB, from a short source or a small
+     *                           {@code bufferSize}, is compressed anyway. The result is a standard gzip either way.
+     * @throws IllegalArgumentException if {@code bufferSize} is not positive or {@code compressionLevel} is not a
+     *                                  level
+     * @throws NullPointerException if {@code source} is {@code null}
      */
     public GzipCompressingInputStream(InputStream source, int compressionLevel, int bufferSize,
                                       boolean skipIncompressible) {
@@ -76,6 +92,8 @@ public final class GzipCompressingInputStream extends InputStream {
 
     /**
      * How many bytes have been read from the source: the size of the uncompressed file once this stream ends.
+     *
+     * @return the number of bytes read from the source so far
      */
     public long getBytesRead() {
         return bytesRead;
