@@ -33,6 +33,8 @@ jobs:
 
       - name: Build and test
         # -Dcheck=true makes nrg-maven-plugin fail the build when a generated README, CONTRIBUTING, SECURITY, SUPPORT
-        # or llms.txt is out of date with its *.src.md instead of silently regenerating it; the test phase runs pitest,
-        # which fails below 100% killed mutants
-        run: mvn -B --no-transfer-progress -Dgpg.skip=true -Dcheck=true verify
+        # or llms.txt is out of date with its *.src.md instead of silently regenerating it. The test phase runs pitest,
+        # which fails below 100% killed mutants; it takes many minutes, so it runs once per system, on JDK 17, and the
+        # newer JDKs run the tests alone
+        shell: bash
+        run: mvn -B --no-transfer-progress -Dgpg.skip=true -Dcheck=true -Dpit.skip=${{ matrix.java != 17 }} verify
