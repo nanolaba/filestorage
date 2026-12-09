@@ -4,6 +4,7 @@ import com.nanolaba.filestorage.gzip.GzipCompressingInputStream;
 import com.nanolaba.filestorage.plain.StorageLayout;
 
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -36,6 +37,23 @@ public class PlainToGzipConverter {
     private String rootFolder;
     private String sourceFileExtension = "dt";
     private String destFileExtension = "gz";
+
+    /**
+     * Forces a converted file to the disk; a test sees it called.
+     */
+    interface Sync {
+        void sync(FileDescriptor file) throws IOException;
+    }
+
+    /**
+     * Waits before the next attempt to delete a file; a test waits for nothing.
+     */
+    interface Pause {
+        void pause(long millis) throws InterruptedException;
+    }
+
+    Sync sync = FileDescriptor::sync;
+    Pause pause = Thread::sleep;
 
     /**
      * A converter with the defaults, from {@code .dt} to {@code .gz}: set the {@link #setRootFolder root folder},
@@ -257,7 +275,7 @@ public class PlainToGzipConverter {
                  FileOutputStream out = new FileOutputStream(temp.toFile())) {
                 in.transferTo(out);
                 // On the disk before the original is deleted: after a power loss the original may be the only copy.
-                out.getFD().sync();
+                sync.sync(out.getFD());
             }
             // After the stream is closed, which would otherwise reset it; the rename keeps it.
             Files.setLastModifiedTime(temp, before.lastModifiedTime());
@@ -294,7 +312,7 @@ public class PlainToGzipConverter {
                 return false;
             }
             try {
-                Thread.sleep(10);
+                pause.pause(10);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
