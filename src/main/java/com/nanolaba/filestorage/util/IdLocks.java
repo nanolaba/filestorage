@@ -62,6 +62,13 @@ public final class IdLocks {
         }
     }
 
+    /**
+     * How many ids have a lock now; a test sees that the map does not grow.
+     */
+    int size() {
+        return locks.size();
+    }
+
     private static final class Entry {
         final ReentrantLock lock = new ReentrantLock();
         // Changed only inside compute() of the map, which runs one at a time for a key.
