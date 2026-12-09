@@ -3,9 +3,13 @@ package com.nanolaba.filestorage.memory;
 import com.nanolaba.filestorage.AbstractStorageTest;
 import com.nanolaba.filestorage.DayInfo;
 import com.nanolaba.filestorage.IStorageInfo;
+import com.nanolaba.filestorage.StagedSave;
+import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.TestClock;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,8 +18,11 @@ import java.time.ZoneOffset;
 import java.util.List;
 
 import static com.nanolaba.filestorage.TestStreams.bytes;
+import static com.nanolaba.filestorage.TestStreams.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class MemoryStorageTest extends AbstractStorageTest<MemoryStorage> {
 
@@ -87,5 +94,61 @@ public class MemoryStorageTest extends AbstractStorageTest<MemoryStorage> {
 
         assertEquals(500L, storage.getStorageInfo().getFileCount());
         assertEquals(1500L, storage.getStorageInfo().getTotalSize());
+    }
+
+    @Test
+    void aSecondCommitSaysWhyItIsRefused() throws Exception {
+        StagedSave committed = storage.stage(1L, bytes("1"));
+        committed.commit();
+        StagedSave discarded = storage.stage(2L, bytes("2"));
+        discarded.discard();
+
+        assertEquals("The file for id '1' is committed already",
+                assertThrows(IllegalStateException.class, committed::commit).getMessage());
+        assertEquals("The file for id '2' is discarded already",
+                assertThrows(IllegalStateException.class, discarded::commit).getMessage());
+    }
+
+    @Test
+    void discardingACommittedFileKeepsIt() throws Exception {
+        StagedSave staged = storage.stage(1L, bytes("1"));
+        staged.commit();
+
+        staged.discard();
+
+        assertEquals("1", text(storage.readAsStream(1L)));
+        assertEquals("The file for id '1' is committed already",
+                assertThrows(IllegalStateException.class, staged::commit).getMessage());
+    }
+
+    @Test
+    void aFailingOutputFailsTheRead() throws Exception {
+        storage.save(1L, bytes("123"));
+        IOException failure = new IOException("the client went away");
+
+        StorageException e = assertThrows(StorageException.class, () -> storage.read(1L, new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw failure;
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+                throw failure;
+            }
+        }));
+
+        assertSame(failure, e.getCause());
+        assertEquals(1L, e.getFileId());
+    }
+
+    @Test
+    void theRebuildChangesNothing() throws Exception {
+        storage.save(1L, bytes("123"));
+
+        storage.rebuild();
+
+        assertEquals(1L, storage.getStorageInfo().getFileCount());
+        assertEquals(3L, storage.getStorageInfo().getTotalSize());
     }
 }
