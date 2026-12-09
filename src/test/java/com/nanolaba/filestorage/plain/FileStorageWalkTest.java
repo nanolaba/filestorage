@@ -15,9 +15,11 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -157,6 +159,65 @@ class FileStorageWalkTest {
             storage.save(2L, bytes("22"));
             info.finishRebuild(clock.instant(), new DayChanges(), null);
             assertEquals(0L, info.getFileCount(), "the save after the stopped walk was counted for it");
+        }
+    }
+
+    /**
+     * A clock at noon that closes the statistics the first time a walk reads it while it visits a file.
+     */
+    private static final class ClosingClock extends Clock {
+
+        volatile FileStorageInfo toClose;
+
+        @Override
+        public Instant instant() {
+            FileStorageInfo info = toClose;
+            if (info != null && visitingAFile()) {
+                toClose = null;
+                info.close();
+            }
+            return NOON;
+        }
+
+        private static boolean visitingAFile() {
+            return StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                    frame.getClassName().startsWith(FileStorage.class.getName())
+                            && frame.getMethodName().equals("visitFile")));
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /**
+     * Statistics closed while their walk visits a file: it stops at the next file, without a failure.
+     */
+    @Test
+    void aWalkStopsAtTheNextFileOnceItsStatisticsAreClosed() throws Exception {
+        write("1.dt", "1", NOON.minus(Duration.ofDays(1)));
+        write("2.dt", "22", NOON.minus(Duration.ofDays(1)));
+        ClosingClock clock = new ClosingClock();
+        try (FileStorage storage = FileStorageStatisticsTest.tracked(tempDir, clock)) {
+            FileStorageInfo info = info(storage);
+            clock.toClose = info;
+
+            List<LogEntry> entries;
+            try (MemoryLogger memory = MemoryLogger.capture()) {
+                assertTrue(storage.rebuildUnlessWalking(info));
+                entries = memory.getEntries(FileStorage.class);
+            }
+
+            assertTrue(info.isClosed(), "the walk has visited a file");
+            assertEquals(List.of("The walk of the storage in " + tempDir + " has stopped: its statistics are closed"),
+                    entries.stream().map(LogEntry::getFormattedMessage).collect(Collectors.toList()));
+            assertNull(info.getLastRebuild());
         }
     }
 
