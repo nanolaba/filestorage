@@ -137,7 +137,6 @@ public class ReadOnlyFileStorage extends FileStorage {
         if (trackStatistics) {
             throw new UnsupportedOperationException("A read-only storage can't track statistics");
         }
-        super.setTrackStatistics(false);
     }
 
     /**
