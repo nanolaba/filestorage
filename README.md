@@ -410,12 +410,18 @@ has no `storage.properties`: `init()` checks it against its files and then write
 
 **FileStorage** logs through [Nanolog](https://github.com/nanolaba/nanolog): `INFO` when it creates a storage,
 `WARN` when the statistics cannot be read or written (once for a series of failures; saves never fail
-because of statistics) and `DEBUG` for the details. To pass the lines to SLF4J and so to Logback or
-Log4j 2, and to keep only `INFO` and above of the library:
+because of statistics) and `DEBUG` for the details.
+
+With Nanolog 1.5 and newer the details are off by default: the jar ships `META-INF/nanolog/levels.properties`
+with `com.nanolaba.filestorage=INFO`, which Nanolog applies to the classes of this library only.
+Any setting of the application wins, so `-Dnanolog.level.com.nanolaba.filestorage=DEBUG` turns them back on.
+Nanolog 1.4, which the library depends on for now, ignores the file and prints `DEBUG`; there the level
+is set by the application, as below. To pass the lines to SLF4J and so to Logback or Log4j 2:
 
 ```properties
 # nanolog.properties on the classpath of the application, or -D options of the JVM
 nanolog.logger=com.nanolaba.logging.Slf4jLogger
+# needed with Nanolog 1.4 only: 1.5 and newer keep the library at INFO by themselves
 nanolog.level.com.nanolaba.filestorage=INFO
 ```
 
@@ -439,7 +445,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **0.5.0-SNAPSHOT** (in development)
 
-- Logging through Nanolog instead of `System.Logger`.
+- Logging through Nanolog instead of `System.Logger`; with Nanolog 1.5 and newer the `DEBUG` lines of the library are off unless the application turns them on.
 - Published to Maven Central, with a README in English and Russian, Javadoc on every public member and 100% mutation coverage.
 - Fixed: with `skipIncompressible`, `GzipProxyStorage` still compressed the first buffer of an incompressible file at the configured level; it is now stored like the rest of the file. The files were standard gzip either way, only CPU time was lost.
 - `FileStorage.getFileForId()` and `serializeId()` throw `NullPointerException` for a `null` id, as every method of a storage does, instead of giving the path `<root>/nul/l.dt`.

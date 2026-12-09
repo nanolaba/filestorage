@@ -23,7 +23,7 @@ Rules for code that uses it:
 7. `GzipProxyStorage.size()` is the uncompressed size; its `getStorageInfo()` totals are compressed bytes. Give it a `filesizeStorage` (a `FileStorage` with extension `size`, e.g. in `<root>/filesizes`) so `size()` does not decompress.
 8. Do not change `datafileExtension` or `maxSubdirNameLength` of an existing root: `init()` refuses a root whose `storage.properties` says otherwise.
 9. In tests use `MemoryStorage` or a `FileStorage` in a JUnit `@TempDir`.
-10. Logging goes through Nanolog; route it with `nanolog.logger=com.nanolaba.logging.Slf4jLogger` and quiet it with `nanolog.level.com.nanolaba.filestorage=INFO`.
+10. Logging goes through Nanolog; route it with `nanolog.logger=com.nanolaba.logging.Slf4jLogger`. With Nanolog 1.5+ the library's `DEBUG` lines are off by default (its jar ships `META-INF/nanolog/levels.properties`), and `nanolog.level.com.nanolaba.filestorage=DEBUG` turns them on; with Nanolog 1.4 quiet them with `nanolog.level.com.nanolaba.filestorage=INFO`.
 
 ## Docs
 

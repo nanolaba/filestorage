@@ -411,12 +411,18 @@ storage.init();
 
 **FileStorage** логирует через [Nanolog](https://github.com/nanolaba/nanolog): `INFO`, когда создаёт хранилище,
 `WARN`, когда статистику не удаётся прочитать или записать (один раз на серию ошибок; из-за статистики
-сохранение никогда не падает), и `DEBUG` для подробностей. Чтобы отдать строки в SLF4J, а значит в Logback
-или Log4j 2, и оставить от библиотеки только `INFO` и выше:
+сохранение никогда не падает), и `DEBUG` для подробностей.
+
+С Nanolog 1.5 и новее подробности по умолчанию выключены: в jar лежит `META-INF/nanolog/levels.properties`
+с `com.nanolaba.filestorage=INFO`, который Nanolog применяет только к классам этой библиотеки.
+Любая настройка приложения главнее, поэтому `-Dnanolog.level.com.nanolaba.filestorage=DEBUG` снова их включает.
+Nanolog 1.4, от которого библиотека пока зависит, этот файл не читает и печатает `DEBUG`; там уровень
+задаёт приложение, как ниже. Чтобы отдать строки в SLF4J, а значит в Logback или Log4j 2:
 
 ```properties
 # nanolog.properties on the classpath of the application, or -D options of the JVM
 nanolog.logger=com.nanolaba.logging.Slf4jLogger
+# needed with Nanolog 1.4 only: 1.5 and newer keep the library at INFO by themselves
 nanolog.level.com.nanolaba.filestorage=INFO
 ```
 
@@ -440,7 +446,7 @@ mvn verify -Dgpg.skip=true       # the jars, with Javadoc that fails on a missin
 
 **0.5.0-SNAPSHOT** (в разработке)
 
-- Логирование через Nanolog вместо `System.Logger`.
+- Логирование через Nanolog вместо `System.Logger`; с Nanolog 1.5 и новее строки `DEBUG` библиотеки выключены, пока приложение их не включит.
 - Публикация в Maven Central, README на английском и русском, Javadoc для каждого публичного элемента и 100% покрытие мутационными тестами.
 - Исправлено: с `skipIncompressible` `GzipProxyStorage` всё же сжимал первый буфер несжимаемого файла на заданном уровне; теперь он сохраняется без сжатия, как и остальной файл. Файлы и раньше были стандартным gzip, терялось только время процессора.
 - `FileStorage.getFileForId()` и `serializeId()` бросают `NullPointerException` для id, равного `null`, как и все методы хранилища, а не возвращают путь `<root>/nul/l.dt`.
