@@ -26,7 +26,6 @@ import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -404,7 +403,7 @@ public class FileStorage implements IStorage, AutoCloseable {
         Instant walkStart = info.beginRebuild();
         // The time of the file system, which dates the temporary files, not the clock of the statistics: one set
         // ahead would take the files of saves under way for abandoned ones.
-        FileTime staleBefore = FileTime.from(Instant.now().minus(temporaryFileMaxAge));
+        Instant staleBefore = Instant.now().minus(temporaryFileMaxAge);
         DayChanges measured = new DayChanges();
         Instant[] earliest = new Instant[1];
         boolean finished = false;
@@ -423,7 +422,7 @@ public class FileStorage implements IStorage, AutoCloseable {
                     }
                     String name = file.getFileName().toString();
                     if (attributes.isRegularFile() && TEMPORARY_FILE.matcher(name).matches()
-                            && attributes.lastModifiedTime().compareTo(staleBefore) < 0) {
+                            && attributes.lastModifiedTime().toInstant().isBefore(staleBefore)) {
                         deleteQuietly(file);
                     } else if (attributes.isRegularFile() && name.endsWith(suffix)) {
                         Instant modified = attributes.lastModifiedTime().toInstant();
@@ -714,14 +713,11 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
     }
 
-    private long copy(InputStream in, OutputStream out) throws IOException {
+    private void copy(InputStream in, OutputStream out) throws IOException {
         byte[] buffer = new byte[bufferSize];
-        long total = 0;
         for (int n; (n = in.read(buffer)) != -1; ) {
             out.write(buffer, 0, n);
-            total += n;
         }
-        return total;
     }
 
     /**
@@ -742,14 +738,6 @@ public class FileStorage implements IStorage, AutoCloseable {
             } else {
                 LOG.debug(e, "Still can't count the changes in the statistics of the storage {}", rootDirectory);
             }
-        }
-    }
-
-    private static long sizeOrMinusOne(Path file) throws IOException {
-        try {
-            return Files.size(file);
-        } catch (NoSuchFileException e) {
-            return -1L;
         }
     }
 
@@ -833,7 +821,9 @@ public class FileStorage implements IStorage, AutoCloseable {
     public long size(Long id) throws StorageException {
         Objects.requireNonNull(id, "id");
         try {
-            return Math.max(0L, sizeOrMinusOne(path(id)));
+            return Files.size(path(id));
+        } catch (NoSuchFileException e) {
+            return 0L;
         } catch (IOException e) {
             throw new StorageException("Can't read the size of file for id '" + id + '\'', e, id);
         }
@@ -1116,8 +1106,7 @@ public class FileStorage implements IStorage, AutoCloseable {
      */
     public File getFileForId(String rootDirectory, Long id) {
         String serializedId = serializeId(id);
-        StringBuilder path = new StringBuilder(rootDirectory.length() + serializedId.length() * 2 + 8)
-                .append(rootDirectory);
+        StringBuilder path = new StringBuilder(rootDirectory);
 
         for (int i = 0; i < serializedId.length(); i++) {
             if (i % maxSubdirNameLength == 0) {
