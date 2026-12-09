@@ -66,6 +66,12 @@ public class FileStorage implements IStorage, AutoCloseable {
     private static final boolean WINDOWS = File.separatorChar == '\\';
 
     /**
+     * Whether the storage runs on Windows, where {@link #forceDirectory} does nothing; a field, so that the tests take
+     * both ways on every system.
+     */
+    boolean windows = WINDOWS;
+
+    /**
      * The temporary files of {@link #save}, of {@link com.nanolaba.filestorage.util.PlainToGzipConverter}, of
      * {@link StorageLayout#write} and of {@code info.properties}.
      */
@@ -1060,12 +1066,19 @@ public class FileStorage implements IStorage, AutoCloseable {
      *                     this instance forces no directory any more
      */
     protected void forceDirectory(Path directory) throws IOException {
-        if (WINDOWS) {
+        if (windows) {
             return;
         }
-        try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
+        try (FileChannel channel = openDirectory(directory)) {
             channel.force(true);
         }
+    }
+
+    /**
+     * Opens a directory to force it; a method of its own, so that the tests see what is forced on every system.
+     */
+    FileChannel openDirectory(Path directory) throws IOException {
+        return FileChannel.open(directory, StandardOpenOption.READ);
     }
 
     /**
