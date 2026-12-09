@@ -303,11 +303,18 @@ public class FileStorage implements IStorage, AutoCloseable {
             return;
         }
         try {
-            layout.write(root);
+            writeLayout(layout, root);
         } catch (IOException e) {
             // A storage this process only reads: it is checked against its files every time instead.
             LOG.debug(e, "Can't keep the layout of the storage in {}", root);
         }
+    }
+
+    /**
+     * Keeps the layout in the root; a method of its own, so that the tests make it fail.
+     */
+    void writeLayout(StorageLayout layout, Path root) throws IOException {
+        layout.write(root);
     }
 
     /**
@@ -375,7 +382,7 @@ public class FileStorage implements IStorage, AutoCloseable {
      * published yet; skipped if another walk of the root is running in this process, and stopped at the next file
      * once {@code info} is closed.
      */
-    private boolean rebuildUnlessWalking(FileStorageInfo info) throws StorageException {
+    boolean rebuildUnlessWalking(FileStorageInfo info) throws StorageException {
         Path root = root();
         ReentrantLock walking = walkLock(root);
         if (!walking.tryLock()) {
@@ -383,13 +390,13 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
         try {
             walk(info, root, info::isClosed);
-            return true;
         } finally {
             walking.unlock();
         }
+        return true;
     }
 
-    private static ReentrantLock walkLock(Path root) {
+    static ReentrantLock walkLock(Path root) {
         return WALKS.computeIfAbsent(root.normalize(), key -> new ReentrantLock());
     }
 
@@ -459,7 +466,7 @@ public class FileStorage implements IStorage, AutoCloseable {
     /**
      * Walks the directories of the layout and skips a file deleted while the tree is walked.
      */
-    private static class LayoutVisitor extends SimpleFileVisitor<Path> {
+    static class LayoutVisitor extends SimpleFileVisitor<Path> {
 
         private final Path root;
 
@@ -724,7 +731,7 @@ public class FileStorage implements IStorage, AutoCloseable {
      * Counts the change of a file in the statistics. The file is replaced or deleted by then, so a failure is logged,
      * once for a series of failures, and never thrown; the next walk corrects the totals.
      */
-    private void count(Long id, Runnable change) {
+    void count(Long id, Runnable change) {
         try {
             change.run();
             if (countFailing) {
