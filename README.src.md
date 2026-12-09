@@ -391,6 +391,7 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 - ${en:'Logging through Nanolog instead of `System.Logger`.', ru:'Логирование через Nanolog вместо `System.Logger`.'}
 - ${en:'Published to Maven Central, with a README in English and Russian, Javadoc on every public member and 100% mutation coverage.', ru:'Публикация в Maven Central, README на английском и русском, Javadoc для каждого публичного элемента и 100% покрытие мутационными тестами.'}
 - ${en:'Fixed: with `skipIncompressible`, `GzipProxyStorage` still compressed the first buffer of an incompressible file at the configured level; it is now stored like the rest of the file. The files were standard gzip either way, only CPU time was lost.', ru:'Исправлено: с `skipIncompressible` `GzipProxyStorage` всё же сжимал первый буфер несжимаемого файла на заданном уровне; теперь он сохраняется без сжатия, как и остальной файл. Файлы и раньше были стандартным gzip, терялось только время процессора.'}
+- ${en:'`FileStorage.getFileForId()` and `serializeId()` throw `NullPointerException` for a `null` id, as every method of a storage does, instead of giving the path `<root>/nul/l.dt`.', ru:'`FileStorage.getFileForId()` и `serializeId()` бросают `NullPointerException` для id, равного `null`, как и все методы хранилища, а не возвращают путь `<root>/nul/l.dt`.'}
 
 ${widget:endIf}
 **0.4.0**

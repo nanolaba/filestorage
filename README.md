@@ -442,6 +442,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - Logging through Nanolog instead of `System.Logger`.
 - Published to Maven Central, with a README in English and Russian, Javadoc on every public member and 100% mutation coverage.
 - Fixed: with `skipIncompressible`, `GzipProxyStorage` still compressed the first buffer of an incompressible file at the configured level; it is now stored like the rest of the file. The files were standard gzip either way, only CPU time was lost.
+- `FileStorage.getFileForId()` and `serializeId()` throw `NullPointerException` for a `null` id, as every method of a storage does, instead of giving the path `<root>/nul/l.dt`.
 
 **0.4.0**
 

@@ -1108,10 +1108,12 @@ public class FileStorage implements IStorage, AutoCloseable {
      * {@code <rootDirectory>/123/456/7.dt} with the defaults. The file may not exist.
      *
      * @param rootDirectory the root directory, as for {@link #setRootDirectory}
-     * @param id            the id of the file
+     * @param id            the id of the file, not {@code null}
      * @return the absolute path of the file
+     * @throws NullPointerException if {@code id} is {@code null}
      */
     public File getFileForId(String rootDirectory, Long id) {
+        Objects.requireNonNull(id, "id");
         String serializedId = serializeId(id);
         StringBuilder path = new StringBuilder(rootDirectory);
 
@@ -1130,10 +1132,11 @@ public class FileStorage implements IStorage, AutoCloseable {
     /**
      * The id as the layout writes it: its decimal digits, with a minus for a negative id.
      *
-     * @param id the id of a file
+     * @param id the id of a file, not {@code null}
      * @return the characters that {@link #getFileForId} cuts into directory names and the file name
+     * @throws NullPointerException if {@code id} is {@code null}
      */
     public String serializeId(Long id) {
-        return String.valueOf(id);
+        return id.toString();
     }
 }

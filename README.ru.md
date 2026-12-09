@@ -443,6 +443,7 @@ mvn verify -Dgpg.skip=true       # the jars, with Javadoc that fails on a missin
 - Логирование через Nanolog вместо `System.Logger`.
 - Публикация в Maven Central, README на английском и русском, Javadoc для каждого публичного элемента и 100% покрытие мутационными тестами.
 - Исправлено: с `skipIncompressible` `GzipProxyStorage` всё же сжимал первый буфер несжимаемого файла на заданном уровне; теперь он сохраняется без сжатия, как и остальной файл. Файлы и раньше были стандартным gzip, терялось только время процессора.
+- `FileStorage.getFileForId()` и `serializeId()` бросают `NullPointerException` для id, равного `null`, как и все методы хранилища, а не возвращают путь `<root>/nul/l.dt`.
 
 **0.4.0**
 

@@ -122,6 +122,17 @@ class FileStorageSettingsTest {
     }
 
     @Test
+    void aNullIdHasNoFile() {
+        FileStorage storage = new FileStorage();
+
+        // it used to be <root>/nul/l.dt
+        NullPointerException e = assertThrows(NullPointerException.class,
+                () -> storage.getFileForId(tempDir.toString(), null));
+        assertEquals("id", e.getMessage());
+        assertThrows(NullPointerException.class, () -> storage.serializeId(null));
+    }
+
+    @Test
     void aBufferOfOneByteCopiesTheWholeFile() throws Exception {
         FileStorage storage = opened(tempDir);
         storage.setBufferSize(1);
