@@ -3,6 +3,7 @@ package com.nanolaba.filestorage.gzip;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Objects;
+import java.util.function.IntFunction;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 
@@ -34,7 +35,8 @@ public final class GzipCompressingInputStream extends InputStream {
 
     private final InputStream source;
     private final int compressionLevel;
-    private final Deflater deflater;
+    private final IntFunction<Deflater> deflaters;
+    private Deflater deflater;
     private final CRC32 crc = new CRC32();
     private final byte[] input;
     private final byte[] trailer = new byte[8];
@@ -80,12 +82,21 @@ public final class GzipCompressingInputStream extends InputStream {
      */
     public GzipCompressingInputStream(InputStream source, int compressionLevel, int bufferSize,
                                       boolean skipIncompressible) {
+        this(source, compressionLevel, bufferSize, skipIncompressible, level -> new Deflater(level, true));
+    }
+
+    /**
+     * @param deflaters makes a raw deflater (no zlib wrapping) of the given level; a test sees that each one ends
+     */
+    GzipCompressingInputStream(InputStream source, int compressionLevel, int bufferSize, boolean skipIncompressible,
+                               IntFunction<Deflater> deflaters) {
         if (bufferSize <= 0) {
             throw new IllegalArgumentException("The buffer size must be positive: " + bufferSize);
         }
         this.source = Objects.requireNonNull(source, "source");
         this.compressionLevel = compressionLevel;
-        this.deflater = new Deflater(compressionLevel, true);
+        this.deflaters = deflaters;
+        this.deflater = deflaters.apply(compressionLevel);
         this.input = new byte[bufferSize];
         this.sampled = !skipIncompressible || compressionLevel == Deflater.NO_COMPRESSION;
     }
@@ -114,19 +125,16 @@ public final class GzipCompressingInputStream extends InputStream {
             return 0;
         }
 
-        int n = 0;
-        if (headerPosition < HEADER.length) {
-            int count = Math.min(len, HEADER.length - headerPosition);
-            System.arraycopy(HEADER, headerPosition, b, off, count);
-            headerPosition += count;
-            n += count;
-        }
+        // Copies nothing once the header is given.
+        int n = Math.min(len, HEADER.length - headerPosition);
+        System.arraycopy(HEADER, headerPosition, b, off, n);
+        headerPosition += n;
 
         while (n < len && trailerPosition < 0) {
             n += deflater.deflate(b, off + n, len - n);
             if (deflater.finished()) {
                 startTrailer();
-            } else if (n < len && deflater.needsInput() && !sourceFinished) {
+            } else if (deflater.needsInput() && !sourceFinished) {
                 if (n > 0) {
                     // Give what is compressed before waiting for the source.
                     return n;
@@ -135,7 +143,8 @@ public final class GzipCompressingInputStream extends InputStream {
             }
         }
 
-        if (trailerPosition >= 0 && trailerPosition < trailer.length && n < len) {
+        if (trailerPosition >= 0) {
+            // Copies nothing once the trailer is given or the buffer is full.
             int count = Math.min(len - n, trailer.length - trailerPosition);
             System.arraycopy(trailer, trailerPosition, b, off + n, count);
             trailerPosition += count;
@@ -159,14 +168,17 @@ public final class GzipCompressingInputStream extends InputStream {
             if (count == 0) {
                 count = -1;
             } else if (count >= MIN_SAMPLE && incompressible(input, count)) {
-                // Before the deflater has seen any input, so the whole stream is stored.
-                deflater.setLevel(Deflater.NO_COMPRESSION);
+                // A new deflater, so the whole stream is stored: once deflate() has been called, as it has for the
+                // header, even without input, zlib deflates the input given after setLevel() at the old level.
+                deflater.end();
+                deflater = deflaters.apply(Deflater.NO_COMPRESSION);
             }
         }
         if (count < 0) {
             sourceFinished = true;
             deflater.finish();
-        } else if (count > 0) {
+        } else {
+            // Adds nothing if the source gave no bytes this time.
             crc.update(input, 0, count);
             bytesRead += count;
             deflater.setInput(input, 0, count);
@@ -178,7 +190,7 @@ public final class GzipCompressingInputStream extends InputStream {
      * size and sees whether it fits.
      */
     private boolean incompressible(byte[] sample, int length) {
-        Deflater trial = new Deflater(compressionLevel, true);
+        Deflater trial = deflaters.apply(compressionLevel);
         try {
             trial.setInput(sample, 0, length);
             trial.finish();
