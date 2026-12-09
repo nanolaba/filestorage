@@ -96,6 +96,21 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
         boolean rebuildUnlessWalking(FileStorageInfo info) throws StorageException;
     }
 
+    /**
+     * Measures the volume of a root: its total and usable space in bytes. The tests replace it, as no real volume
+     * fails or changes on demand.
+     */
+    interface VolumeMeter {
+        long[] measure(Path root) throws IOException;
+    }
+
+    // How the volume is measured, and how long close() waits for the threads: replaced by the tests.
+    volatile VolumeMeter volumeMeter = directory -> {
+        FileStore store = Files.getFileStore(directory);
+        return new long[]{store.getTotalSpace(), store.getUsableSpace()};
+    };
+    volatile Duration closeWait = CLOSE_WAIT;
+
     private final Path root;
     private final Clock clock;
     private final ZoneId zone;
@@ -272,7 +287,7 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
      * itself is skipped if another walk of the root runs in this process, and stops without writing its counts once
      * these statistics are closed. Never throws: a failure is logged.
      */
-    private void automaticRebuild() {
+    void automaticRebuild() {
         if (closed.get()) {
             return;
         }
@@ -550,10 +565,11 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     private void writeChanges() throws IOException {
         Instant now = clock.instant();
         LocalDate today = LocalDate.ofInstant(now, zone);
-        DayChanges volume = volumeDue(now) ? measureVolume(today) : new DayChanges();
         DayChanges taken = take();
         StoredStatistics written = null;
+        DayChanges volume;
         try {
+            volume = volumeDue(now) ? measureVolume(today) : new DayChanges();
             if (!taken.isEmpty() || !volume.isEmpty()) {
                 StoredStatistics next = copyOf(current());
                 next.history.apply(taken);
@@ -579,8 +595,8 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     private DayChanges measureVolume(LocalDate today) {
         DayChanges volume = new DayChanges();
         try {
-            FileStore store = Files.getFileStore(root);
-            volume.volume(today, store.getTotalSpace(), store.getUsableSpace());
+            long[] measure = volumeMeter.measure(root);
+            volume.volume(today, measure[0], measure[1]);
         } catch (IOException | RuntimeException e) {
             LOG.debug(e, "Can't measure the volume of the storage in {}", root);
         }
@@ -758,13 +774,14 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
             }
         }
         boolean interrupted = false;
-        long deadline = System.nanoTime() + CLOSE_WAIT.toNanos();
+        Duration wait = closeWait;
+        long deadline = System.nanoTime() + wait.toNanos();
         try {
             for (ScheduledThreadPoolExecutor scheduler : schedulers) {
                 if (scheduler != null
                         && !scheduler.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
                     LOG.info("A thread of the statistics of the storage in {} is still busy after {} s; it is left to end by "
-                            + "itself", root, CLOSE_WAIT.toSeconds());
+                            + "itself", root, wait.toSeconds());
                 }
             }
         } catch (InterruptedException e) {
