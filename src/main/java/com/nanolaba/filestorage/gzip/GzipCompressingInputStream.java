@@ -194,12 +194,8 @@ public final class GzipCompressingInputStream extends InputStream {
         try {
             trial.setInput(sample, 0, length);
             trial.finish();
-            int limit = (int) ((long) length * (100 - MIN_SAVING_PERCENT) / 100);
-            byte[] output = new byte[limit];
-            int n = 0;
-            while (!trial.finished() && n < limit) {
-                n += trial.deflate(output, n, limit - n);
-            }
+            // With all the input given and finish() called, one deflate() finishes or fills the buffer.
+            trial.deflate(new byte[(int) ((long) length * (100 - MIN_SAVING_PERCENT) / 100)]);
             return !trial.finished();
         } finally {
             trial.end();
