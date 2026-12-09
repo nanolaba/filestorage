@@ -3,3 +3,4 @@ target/
 .clover/
 *.iml
 CLAUDE.local.md
+.claude/worktrees/
