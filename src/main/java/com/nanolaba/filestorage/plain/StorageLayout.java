@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -132,7 +133,7 @@ public final class StorageLayout {
         Path directory = root;
         while (directory != null) {
             List<Path> files = new ArrayList<>();
-            Path firstSubdirectory = null;
+            TreeSet<Path> subdirectories = new TreeSet<>();
             try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
                 for (Path entry : entries) {
                     String name = entry.getFileName().toString();
@@ -141,9 +142,7 @@ public final class StorageLayout {
                             if (name.length() != maxSubdirNameLength) {
                                 return "directories of " + name.length() + " digits, like " + root.relativize(entry);
                             }
-                            if (firstSubdirectory == null || name.compareTo(firstSubdirectory.getFileName().toString()) < 0) {
-                                firstSubdirectory = entry;
-                            }
+                            subdirectories.add(entry);
                         }
                     } else if (!name.endsWith(TEMP_SUFFIX)) {
                         files.add(entry);
@@ -163,7 +162,7 @@ public final class StorageLayout {
             if (otherFile != null) {
                 return "files like " + otherFile;
             }
-            directory = firstSubdirectory;
+            directory = subdirectories.pollFirst(); // the smallest, so the branch doesn't depend on the listing
         }
         return null;
     }
