@@ -138,6 +138,11 @@
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>${maven-surefire-plugin.version}</version>
                     <configuration>
+                        <!-- the examples of the README are tests too: they check what their comments say -->
+                        <includes>
+                            <include>**/*Test.java</include>
+                            <include>**/examples/*Example.java</include>
+                        </includes>
                         <!-- a run from a coding agent behaves like CI, and a FORCE_COLOR of the shell colours nothing -->
                         <environmentVariables>
                             <NANOLOG_AGENT>off</NANOLOG_AGENT>
