@@ -356,22 +356,22 @@ ${name} логирует через [Nanolog](https://github.com/nanolaba/nanolo
 `WARN`, когда статистику не удаётся прочитать или записать (один раз на серию ошибок; из-за статистики<!--ru-->
 сохранение никогда не падает), и `DEBUG` для подробностей.<!--ru-->
 
-With Nanolog 1.5 and newer the details are off by default: the jar ships `META-INF/nanolog/levels.properties`<!--en-->
-with `com.nanolaba.filestorage=INFO`, which Nanolog applies to the classes of this library only.<!--en-->
-Any setting of the application wins, so `-Dnanolog.level.com.nanolaba.filestorage=DEBUG` turns them back on.<!--en-->
-Nanolog 1.4, which the library depends on for now, ignores the file and prints `DEBUG`; there the level<!--en-->
-is set by the application, as below. To pass the lines to SLF4J and so to Logback or Log4j 2:<!--en-->
-С Nanolog 1.5 и новее подробности по умолчанию выключены: в jar лежит `META-INF/nanolog/levels.properties`<!--ru-->
-с `com.nanolaba.filestorage=INFO`, который Nanolog применяет только к классам этой библиотеки.<!--ru-->
-Любая настройка приложения главнее, поэтому `-Dnanolog.level.com.nanolaba.filestorage=DEBUG` снова их включает.<!--ru-->
-Nanolog 1.4, от которого библиотека пока зависит, этот файл не читает и печатает `DEBUG`; там уровень<!--ru-->
-задаёт приложение, как ниже. Чтобы отдать строки в SLF4J, а значит в Logback или Log4j 2:<!--ru-->
+The details are off by default: the jar ships `META-INF/nanolog/levels.properties` with<!--en-->
+`com.nanolaba.filestorage=INFO`, which Nanolog applies to the classes of this library only. Any setting of<!--en-->
+the application wins, so `-Dnanolog.level.com.nanolaba.filestorage=DEBUG` turns them back on. An application<!--en-->
+that keeps a Nanolog older than 1.4.2 ignores the file and prints them unless it sets<!--en-->
+`nanolog.level.com.nanolaba.filestorage=INFO`. To pass the lines to SLF4J and so to Logback or Log4j 2, where<!--en-->
+the levels are those of the backend:<!--en-->
+Подробности по умолчанию выключены: в jar лежит `META-INF/nanolog/levels.properties` с<!--ru-->
+`com.nanolaba.filestorage=INFO`, который Nanolog применяет только к классам этой библиотеки. Любая настройка<!--ru-->
+приложения главнее, поэтому `-Dnanolog.level.com.nanolaba.filestorage=DEBUG` снова их включает. Приложение,<!--ru-->
+которое оставляет Nanolog старше 1.4.2, этот файл не читает и печатает подробности, если не задаст<!--ru-->
+`nanolog.level.com.nanolaba.filestorage=INFO`. Чтобы отдать строки в SLF4J, а значит в Logback или Log4j 2,<!--ru-->
+где уровни задаёт уже бэкенд:<!--ru-->
 
 ```properties
 # nanolog.properties on the classpath of the application, or -D options of the JVM
 nanolog.logger=com.nanolaba.logging.Slf4jLogger
-# needed with Nanolog 1.4 only: 1.5 and newer keep the library at INFO by themselves
-nanolog.level.com.nanolaba.filestorage=INFO
 ```
 
 ## ${en:'Thread safety', ru:'Потокобезопасность'}
@@ -398,7 +398,7 @@ ${en:'JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).', ru:'Нужен 
 ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
-- ${en:'Logging through Nanolog instead of `System.Logger`; with Nanolog 1.5 and newer the `DEBUG` lines of the library are off unless the application turns them on.', ru:'Логирование через Nanolog вместо `System.Logger`; с Nanolog 1.5 и новее строки `DEBUG` библиотеки выключены, пока приложение их не включит.'}
+- ${en:'Logging through Nanolog 1.4.2 instead of `System.Logger`; the `DEBUG` lines of the library are off unless the application turns them on.', ru:'Логирование через Nanolog 1.4.2 вместо `System.Logger`; строки `DEBUG` библиотеки выключены, пока приложение их не включит.'}
 - ${en:'Published to Maven Central, with a README in English and Russian, Javadoc on every public member and 100% mutation coverage.', ru:'Публикация в Maven Central, README на английском и русском, Javadoc для каждого публичного элемента и 100% покрытие мутационными тестами.'}
 - ${en:'Fixed: with `skipIncompressible`, `GzipProxyStorage` still compressed the first buffer of an incompressible file at the configured level; it is now stored like the rest of the file. The files were standard gzip either way, only CPU time was lost.', ru:'Исправлено: с `skipIncompressible` `GzipProxyStorage` всё же сжимал первый буфер несжимаемого файла на заданном уровне; теперь он сохраняется без сжатия, как и остальной файл. Файлы и раньше были стандартным gzip, терялось только время процессора.'}
 - ${en:'`FileStorage.getFileForId()` and `serializeId()` throw `NullPointerException` for a `null` id, as every method of a storage does, instead of giving the path `<root>/nul/l.dt`.', ru:'`FileStorage.getFileForId()` и `serializeId()` бросают `NullPointerException` для id, равного `null`, как и все методы хранилища, а не возвращают путь `<root>/nul/l.dt`.'}

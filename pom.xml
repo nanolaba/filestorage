@@ -32,7 +32,7 @@
              -DtargetTests=com.nanolaba.filestorage.gzip.* mutates the classes and runs the tests given, comma-separated -->
 
         <!-- libs -->
-        <nanolog.version>1.4.1</nanolog.version>
+        <nanolog.version>1.4.2</nanolog.version>
         <junit5.version>5.14.4</junit5.version>
         <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
 
