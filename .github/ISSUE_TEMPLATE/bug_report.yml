@@ -1,0 +1,78 @@
+name: Bug report
+description: A file was lost or read wrong, a call failed, or the statistics are off.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. English or Russian, whichever is easier for you.
+
+        - A question rather than a bug? Ask in [Discussions Q&A](https://github.com/nanolaba/filestorage/discussions/categories/q-a).
+        - A security vulnerability? Report it [privately](https://github.com/nanolaba/filestorage/security/advisories/new), not here.
+        - Please look through the [open issues](https://github.com/nanolaba/filestorage/issues) first.
+
+  - type: input
+    id: version
+    attributes:
+      label: FileStorage version
+      description: The version in your pom.xml or build.gradle, a SNAPSHOT included.
+      placeholder: "0.4.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: storage
+    attributes:
+      label: Storage
+      multiple: true
+      options:
+        - FileStorage
+        - FileStorage with trackStatistics
+        - ReadOnlyFileStorage
+        - GzipProxyStorage
+        - MemoryStorage
+        - PlainToGzipConverter
+
+  - type: textarea
+    id: code
+    attributes:
+      label: The code
+      description: The smallest piece of code that shows the problem, with the setters of the storage.
+      render: java
+    validations:
+      required: true
+
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The exception with its stack trace, the wrong content or size, or the files left on disk.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: input
+    id: jdk
+    attributes:
+      label: JDK
+      description: The output of `java -version`, in one line.
+      placeholder: "Temurin 17.0.10"
+
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and file system of the root
+      placeholder: "Ubuntu 24.04, ext4; Windows Server 2022, NTFS; a network share"
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: The lines the library logged, several processes on one root, what you have tried.

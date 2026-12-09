@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: JDK ${{ matrix.java }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows renames and forces files differently: a file can be renamed over only when nobody holds it, and a
+        # directory can not be forced to the disk
+        os: [ ubuntu-latest, windows-latest ]
+        java: [ 17, 21, 25 ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK ${{ matrix.java }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+
+      - name: Build and test
+        # -Dcheck=true makes nrg-maven-plugin fail the build when a generated README, CONTRIBUTING, SECURITY, SUPPORT
+        # or llms.txt is out of date with its *.src.md instead of silently regenerating it; the test phase runs pitest,
+        # which fails below 100% killed mutants
+        run: mvn -B --no-transfer-progress -Dgpg.skip=true -Dcheck=true verify

@@ -5,6 +5,7 @@ import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.util.DayChanges;
 import com.nanolaba.filestorage.util.DayHistory;
+import com.nanolaba.logging.LOG;
 
 import java.io.IOException;
 import java.nio.file.FileStore;
@@ -46,8 +47,6 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
     public static final String PROPERTY_FILE_COUNT = "size";
     public static final String PROPERTY_TOTAL_SIZE = "totalsize";
     public static final String PROPERTY_LAST_UPDATE = "lastUpdate";
-
-    private static final System.Logger LOG = System.getLogger(FileStorageInfo.class.getName());
 
     private static final Duration VOLUME_INTERVAL = Duration.ofHours(1);
 
@@ -148,8 +147,7 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
         try {
             read = files.read(zone);
         } catch (IOException | RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "Can't read the statistics of the storage in " + root
-                    + "; the changes are counted from now on", e);
+            LOG.warn(e, "Can't read the statistics of the storage in {}; the changes are counted from now on", root);
         }
         boolean rebuildNeeded = rebuildNeededAfterInit(read, infoProperties, now);
         if (read != null) {
@@ -276,11 +274,10 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
         try {
             claim = claimRebuild();
             if (claim != null && !rebuilder.rebuildUnlessWalking(this)) {
-                LOG.log(System.Logger.Level.DEBUG, "Another walk of the storage in " + root
-                        + " is running; the automatic one is skipped");
+                LOG.debug("Another walk of the storage in {} is running; the automatic one is skipped", root);
             }
         } catch (IOException | StorageException | RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "The automatic walk of the storage in " + root + " failed", e);
+            LOG.warn(e, "The automatic walk of the storage in {} failed", root);
         } finally {
             if (claim != null) {
                 withdrawClaim(claim);
@@ -321,8 +318,8 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
                 return null;
             });
         } catch (IOException | RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "Can't withdraw the claim of the walk of the storage in " + root
-                    + "; the automatic walks wait " + CLAIM_EXPIRY.toHours() + " hours for it to expire", e);
+            LOG.warn(e, "Can't withdraw the claim of the walk of the storage in {}; the automatic walks wait {} hours for "
+                    + "it to expire", root, CLAIM_EXPIRY.toHours());
         }
     }
 
@@ -353,9 +350,9 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
         } catch (DateTimeException e) {
             // a zone this Java does not know is another zone
         }
-        LOG.log(System.Logger.Level.WARNING, "The statistics of the storage in " + root + " were kept in the zone "
-                + recorded + ", now in " + zone.getId() + ": the next walk counts the stored files in the new zone, "
-                + "and the removals of past days stay in the old one");
+        LOG.warn("The statistics of the storage in {} were kept in the zone {}, now in {}: the next walk counts the "
+                + "stored files in the new zone, and the removals of past days stay in the old one", root, recorded,
+                zone.getId());
     }
 
     /**
@@ -365,7 +362,7 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
         try {
             return files.readInfoProperties();
         } catch (IOException | RuntimeException e) {
-            LOG.log(System.Logger.Level.DEBUG, "Can't read info.properties of the storage in " + root, e);
+            LOG.debug(e, "Can't read info.properties of the storage in {}", root);
             return null;
         }
     }
@@ -532,10 +529,10 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
         } catch (IOException | RuntimeException e) {
             if (!flushFailing) {
                 flushFailing = true;
-                LOG.log(System.Logger.Level.WARNING, "Can't write the statistics of the storage in " + root
-                        + "; the changes are kept in memory for the next attempt", e);
+                LOG.warn(e, "Can't write the statistics of the storage in {}; the changes are kept in memory for the next "
+                        + "attempt", root);
             } else {
-                LOG.log(System.Logger.Level.DEBUG, "Still can't write the statistics of the storage in " + root, e);
+                LOG.debug(e, "Still can't write the statistics of the storage in {}", root);
             }
         }
     }
@@ -579,7 +576,7 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
             FileStore store = Files.getFileStore(root);
             volume.volume(today, store.getTotalSpace(), store.getUsableSpace());
         } catch (IOException | RuntimeException e) {
-            LOG.log(System.Logger.Level.DEBUG, "Can't measure the volume of the storage in " + root, e);
+            LOG.debug(e, "Can't measure the volume of the storage in {}", root);
         }
         return volume;
     }
@@ -760,8 +757,8 @@ public class FileStorageInfo implements IStorageInfo, AutoCloseable {
             for (ScheduledThreadPoolExecutor scheduler : schedulers) {
                 if (scheduler != null
                         && !scheduler.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
-                    LOG.log(System.Logger.Level.INFO, "A thread of the statistics of the storage in " + root
-                            + " is still busy after " + CLOSE_WAIT.toSeconds() + " s; it is left to end by itself");
+                    LOG.info("A thread of the statistics of the storage in {} is still busy after {} s; it is left to end by "
+                            + "itself", root, CLOSE_WAIT.toSeconds());
                 }
             }
         } catch (InterruptedException e) {

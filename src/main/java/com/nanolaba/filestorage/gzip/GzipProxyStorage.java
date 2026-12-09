@@ -9,6 +9,7 @@ import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.HashingOutputStream;
 import com.nanolaba.filestorage.util.IdLocks;
 import com.nanolaba.filestorage.util.Sha256;
+import com.nanolaba.logging.LOG;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -29,8 +30,6 @@ import java.util.zip.GZIPOutputStream;
  * text. {@link #getStorageInfo()} is the one of the original storage, so its total size is the compressed one.
  */
 public class GzipProxyStorage implements IStorage {
-
-    private static final System.Logger LOG = System.getLogger(GzipProxyStorage.class.getName());
 
     /**
      * Saving a file and keeping its size are one step for an id, so a kept size is always the size of the stored
@@ -360,7 +359,7 @@ public class GzipProxyStorage implements IStorage {
             filesizeStorage.save(id, new ByteArrayInputStream(String.valueOf(size).getBytes(StandardCharsets.US_ASCII)));
         } catch (UnsupportedOperationException e) {
             // A read-only filesize storage: the size is not kept and there is nothing to delete.
-            LOG.log(System.Logger.Level.DEBUG, "The filesize storage is read-only, the size of " + id + " is not kept");
+            LOG.debug("The filesize storage is read-only, the size of {} is not kept", id);
         } catch (StorageException | RuntimeException e) {
             try {
                 filesizeStorage.delete(id);

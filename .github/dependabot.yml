@@ -1,0 +1,23 @@
+# Updates of the pinned actions (their commit SHAs) and of the Maven build: Nanolog, the only dependency at run time,
+# and the plugins and test dependencies.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: [ "*" ]
+
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      maven:
+        update-types: [ minor, patch ]
+    ignore:
+      # JUnit 6 needs a pitest-junit5-plugin that supports it; a new major is a decision, not an update
+      - dependency-name: "org.junit*:*"
+        update-types: [ "version-update:semver-major" ]

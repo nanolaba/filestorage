@@ -1,0 +1,33 @@
+<!--@nrg.languages=en-->
+<!--@nrg.fileNamePattern=<base>.txt-->
+<!--@nrg.noHeader=true-->
+<!--@repo=${pom.scm.url}-->
+<!--@raw=https://raw.githubusercontent.com/nanolaba/filestorage/master-->
+<!--@stableVersion=${pom.properties.filestorage.stableVersion}-->
+<!--nrg.ignore.begin-->
+This template generates llms.txt (https://llmstxt.org): edit it here and run `mvn compile`; llms.txt itself carries no
+header comment because the format starts with the project name.
+<!--nrg.ignore.end-->
+# FileStorage
+
+> Java 17+ library (`${pom.groupId}:${pom.artifactId}`, latest release ${stableVersion}) that keeps files by a `Long` id behind one interface, `IStorage`: `FileStorage` on disk (one file per id, `<root>/123/456/7.dt` for id 1234567), `MemoryStorage` in memory, `GzipProxyStorage` compressing over another storage, `ReadOnlyFileStorage` for a root another application writes. Atomic saves, staged saves for database transactions, SHA-256 of every save, statistics by day.
+
+Rules for code that uses it:
+
+1. Configure a storage with its setters, then call `init()` once before use (Spring: `init-method="init"`); `GzipProxyStorage` needs `setOriginalStorage(...)` before `init()`.
+2. A `FileStorage` with `setTrackStatistics(true)` runs threads: `close()` it (try-with-resources, or let Spring close the `AutoCloseable` bean). Without statistics `close()` is optional.
+3. `save(id, in)` closes the input and replaces the file; on failure the previous version stays. It returns `SaveResult` with `getBytesSaved()` and `getSha256()` of the input.
+4. For content you produce, use `write(id, out -> ...)` instead of a pipe or a byte array. For a file that must follow a database transaction, `try (StagedSave s = storage.stage(id, in)) { ...insert...; connection.commit(); s.commit(); }`.
+5. A missing file: `readAsStream`/`read` throw `StorageFileNotFoundException` (a `StorageException`), `size()` returns 0, `delete()` does nothing. A `null` id throws `NullPointerException`. Catch `StorageFileNotFoundException` instead of calling `isExists()` first.
+6. `readAsStream(id)` returns a stream the caller closes; `read(id, out)` leaves `out` open.
+7. `GzipProxyStorage.size()` is the uncompressed size; its `getStorageInfo()` totals are compressed bytes. Give it a `filesizeStorage` (a `FileStorage` with extension `size`, e.g. in `<root>/filesizes`) so `size()` does not decompress.
+8. Do not change `datafileExtension` or `maxSubdirNameLength` of an existing root: `init()` refuses a root whose `storage.properties` says otherwise.
+9. In tests use `MemoryStorage` or a `FileStorage` in a JUnit `@TempDir`.
+10. Logging goes through Nanolog; route it with `nanolog.logger=com.nanolaba.logging.Slf4jLogger` and quiet it with `nanolog.level.com.nanolaba.filestorage=INFO`.
+
+## Docs
+
+- [README](${repo}#readme): full documentation, with every setting
+- [Russian README](${repo}/blob/master/README.ru.md)
+- [Javadoc](https://javadoc.io/doc/${pom.groupId}/${pom.artifactId})
+- [Examples](${repo}/tree/master/src/test/java/com/nanolaba/filestorage/examples): the code of the README, compiled and run by the tests

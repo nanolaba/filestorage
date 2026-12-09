@@ -1,26 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
+
     <groupId>com.nanolaba</groupId>
     <artifactId>filestorage</artifactId>
-    <name>filestorage</name>
-    <version>0.4.0</version>
+    <name>Nanolaba FileStorage</name>
+    <url>https://github.com/nanolaba/filestorage</url>
+    <description>A small Java 17 library that keeps files by a numeric id: on disk, one file per id under a directory
+        tree, in memory, or gzip-compressed over either. Atomic saves that never leave a half-written file, staged saves
+        that follow a database transaction, SHA-256 of every save, and daily statistics of files, bytes and free space.
+    </description>
+
+    <version>0.5.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- the consumers include an application on Java 19: raise only when they all move on -->
         <maven.compiler.release>17</maven.compiler.release>
-        <github.global.server>github</github.global.server>
+        <!-- the latest release, shown by README.src.md; bump after every release -->
+        <filestorage.stableVersion>0.4.0</filestorage.stableVersion>
 
-        <junit.version>5.14.4</junit.version>
+        <!-- Mutation testing runs in every build, CI included, and fails it below 100%.
+             -Dpit.skip=true (or -DskipTests) skips it; -Dpit.threads=N sets the number of mutation workers. -->
+        <pit.skip>false</pit.skip>
+        <pit.threads>4</pit.threads>
+        <pit.mutationThreshold>100</pit.mutationThreshold>
+        <!-- -Dpit.targetClasses=com.nanolaba.filestorage.gzip.* -Dpit.targetTests=com.nanolaba.filestorage.gzip.* mutates
+             one package with its tests only -->
+        <pit.targetClasses>com.nanolaba.filestorage.*</pit.targetClasses>
+        <pit.targetTests>com.nanolaba.filestorage.*</pit.targetTests>
+
+        <!-- libs -->
+        <nanolog.version>1.4.1</nanolog.version>
+        <junit5.version>5.14.4</junit5.version>
+        <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
+
+        <!-- Maven plugins -->
+        <maven-clean-plugin.version>3.5.0</maven-clean-plugin.version>
+        <maven-resources-plugin.version>3.5.0</maven-resources-plugin.version>
+        <maven-compiler-plugin.version>3.15.0</maven-compiler-plugin.version>
+        <maven-surefire-plugin.version>3.5.4</maven-surefire-plugin.version>
+        <maven-jar-plugin.version>3.5.0</maven-jar-plugin.version>
+        <maven-install-plugin.version>3.2.0</maven-install-plugin.version>
+        <maven-deploy-plugin.version>3.2.0</maven-deploy-plugin.version>
+        <maven-site-plugin.version>3.22.0</maven-site-plugin.version>
+        <maven-project-info-reports-plugin.version>3.9.0</maven-project-info-reports-plugin.version>
+        <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
+        <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
+        <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
+        <central-publishing-maven-plugin.version>0.12.0</central-publishing-maven-plugin.version>
+        <nrg-maven-plugin.version>1.4</nrg-maven-plugin.version>
+        <pitest-maven.version>1.30.2</pitest-maven.version>
     </properties>
-    <distributionManagement>
-        <repository>
-            <id>github</id>
-            <name>GitHub OWNER Apache Maven Packages</name>
-            <url>https://maven.pkg.github.com/nanolaba/mvn-repo</url>
-        </repository>
-    </distributionManagement>
 
     <developers>
         <developer>
@@ -29,35 +63,178 @@
         </developer>
     </developers>
 
+    <licenses>
+        <license>
+            <name>Apache 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+        </license>
+    </licenses>
+
+    <scm>
+        <url>https://github.com/nanolaba/filestorage</url>
+        <connection>scm:git:git://github.com/nanolaba/filestorage.git</connection>
+        <developerConnection>scm:git:ssh://git@github.com/nanolaba/filestorage.git</developerConnection>
+    </scm>
+
+    <issueManagement>
+        <system>GitHub Issues</system>
+        <url>https://github.com/nanolaba/filestorage/issues</url>
+    </issueManagement>
+
+    <ciManagement>
+        <system>GitHub Actions</system>
+        <url>https://github.com/nanolaba/filestorage/actions</url>
+    </ciManagement>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Keeps every JUnit artifact on one version. pitest-junit5-plugin brings its own, older
+                 junit-platform-launcher; left unaligned, test discovery fails. -->
+            <dependency>
+                <groupId>org.junit</groupId>
+                <artifactId>junit-bom</artifactId>
+                <version>${junit5.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
+        <!-- the only dependency at run time: zero dependencies of its own -->
+        <dependency>
+            <groupId>com.nanolaba</groupId>
+            <artifactId>nanolog</artifactId>
+            <version>${nanolog.version}</version>
+        </dependency>
+
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
-            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.pitest</groupId>
+            <artifactId>pitest-junit5-plugin</artifactId>
+            <version>${pitest-junit5-plugin.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <artifactId>maven-clean-plugin</artifactId>
+                    <version>${maven-clean-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>${maven-resources-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>${maven-compiler-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>${maven-surefire-plugin.version}</version>
+                    <configuration>
+                        <!-- a run from a coding agent behaves like CI, and a FORCE_COLOR of the shell colours nothing -->
+                        <environmentVariables>
+                            <NANOLOG_AGENT>off</NANOLOG_AGENT>
+                            <NANOLOG_CONSOLE_COLOR>never</NANOLOG_CONSOLE_COLOR>
+                        </environmentVariables>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>${maven-jar-plugin.version}</version>
+                    <configuration>
+                        <archive>
+                            <manifestEntries>
+                                <Automatic-Module-Name>com.nanolaba.filestorage</Automatic-Module-Name>
+                            </manifestEntries>
+                        </archive>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <artifactId>maven-install-plugin</artifactId>
+                    <version>${maven-install-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <artifactId>maven-deploy-plugin</artifactId>
+                    <version>${maven-deploy-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <artifactId>maven-site-plugin</artifactId>
+                    <version>${maven-site-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <artifactId>maven-project-info-reports-plugin</artifactId>
+                    <version>${maven-project-info-reports-plugin.version}</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.15.0</version>
+                <groupId>org.pitest</groupId>
+                <artifactId>pitest-maven</artifactId>
+                <version>${pitest-maven.version}</version>
+                <configuration>
+                    <skip>${pit.skip}</skip>
+                    <threads>${pit.threads}</threads>
+                    <mutationThreshold>${pit.mutationThreshold}</mutationThreshold>
+                    <targetClasses>
+                        <param>${pit.targetClasses}</param>
+                    </targetClasses>
+                    <targetTests>
+                        <param>${pit.targetTests}</param>
+                    </targetTests>
+                    <environmentVariables>
+                        <NANOLOG_AGENT>off</NANOLOG_AGENT>
+                        <NANOLOG_CONSOLE_COLOR>never</NANOLOG_CONSOLE_COLOR>
+                    </environmentVariables>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>pitest</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>mutationCoverage</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.5.4</version>
+                <groupId>com.nanolaba</groupId>
+                <artifactId>nrg-maven-plugin</artifactId>
+                <version>${nrg-maven-plugin.version}</version>
+                <configuration>
+                    <file>
+                        <item>README.src.md</item>
+                        <item>CONTRIBUTING.src.md</item>
+                        <item>SECURITY.src.md</item>
+                        <item>SUPPORT.src.md</item>
+                        <item>llms.src.md</item>
+                    </file>
+                </configuration>
+                <executions>
+                    <execution>
+                        <phase>compile</phase>
+                        <goals>
+                            <goal>create-files</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-source-plugin</artifactId>
-                <version>3.4.0</version>
+                <version>${maven-source-plugin.version}</version>
                 <executions>
                     <execution>
                         <id>attach-sources</id>
-                        <phase>verify</phase>
                         <goals>
                             <goal>jar-no-fork</goal>
                         </goals>
@@ -66,23 +243,47 @@
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <version>3.5.0</version>
+                <artifactId>maven-javadoc-plugin</artifactId>
+                <version>${maven-javadoc-plugin.version}</version>
+                <configuration>
+                    <!-- every public and protected member must be documented: the build fails on a missing comment -->
+                    <doclint>all</doclint>
+                    <failOnWarnings>true</failOnWarnings>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>attach-javadocs</id>
+                        <goals>
+                            <goal>jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-resources-plugin</artifactId>
-                <version>3.5.0</version>
+                <artifactId>maven-gpg-plugin</artifactId>
+                <version>${maven-gpg-plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>sign-artifacts</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>sign</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-install-plugin</artifactId>
-                <version>3.2.0</version>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-deploy-plugin</artifactId>
-                <version>3.2.0</version>
+                <groupId>org.sonatype.central</groupId>
+                <artifactId>central-publishing-maven-plugin</artifactId>
+                <version>${central-publishing-maven-plugin.version}</version>
+                <extensions>true</extensions>
+                <configuration>
+                    <publishingServerId>central</publishingServerId>
+                    <autoPublish>true</autoPublish>
+                    <waitUntil>published</waitUntil>
+                    <deploymentName>FileStorage ${project.version}</deploymentName>
+                </configuration>
             </plugin>
         </plugins>
     </build>

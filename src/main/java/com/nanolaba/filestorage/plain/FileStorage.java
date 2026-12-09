@@ -9,6 +9,7 @@ import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.DayChanges;
 import com.nanolaba.filestorage.util.HashingOutputStream;
 import com.nanolaba.filestorage.util.IdLocks;
+import com.nanolaba.logging.LOG;
 
 import java.io.File;
 import java.io.IOException;
@@ -58,8 +59,6 @@ import java.util.regex.Pattern;
  * {@link #setTrackStatistics tracks statistics}.
  */
 public class FileStorage implements IStorage, AutoCloseable {
-
-    private static final System.Logger LOG = System.getLogger(FileStorage.class.getName());
 
     private static final String TEMP_SUFFIX = ".tmp";
 
@@ -190,7 +189,7 @@ public class FileStorage implements IStorage, AutoCloseable {
             if (readOnly() || !createRootDirectory) {
                 throw new StorageException("The root directory of the storage does not exist: " + root, null);
             }
-            LOG.log(System.Logger.Level.INFO, "Creating a new storage in " + root);
+            LOG.info("Creating a new storage in {}", root);
             try {
                 Files.createDirectories(root);
             } catch (IOException e) {
@@ -246,7 +245,7 @@ public class FileStorage implements IStorage, AutoCloseable {
             layout.write(root);
         } catch (IOException e) {
             // A storage this process only reads: it is checked against its files every time instead.
-            LOG.log(System.Logger.Level.DEBUG, "Can't keep the layout of the storage in " + root, e);
+            LOG.debug(e, "Can't keep the layout of the storage in {}", root);
         }
     }
 
@@ -372,8 +371,7 @@ public class FileStorage implements IStorage, AutoCloseable {
                 }
             });
             if (stop.getAsBoolean()) {
-                LOG.log(System.Logger.Level.DEBUG, "The walk of the storage in " + rootDirectory
-                        + " has stopped: its statistics are closed");
+                LOG.debug("The walk of the storage in {} has stopped: its statistics are closed", rootDirectory);
                 return;
             }
             info.finishRebuild(walkStart, measured, earliest[0]);
@@ -648,12 +646,10 @@ public class FileStorage implements IStorage, AutoCloseable {
         } catch (RuntimeException e) {
             if (!countFailing) {
                 countFailing = true;
-                LOG.log(System.Logger.Level.WARNING, "Can't count the change of file for id '" + id
-                        + "' in the statistics of the storage " + rootDirectory
-                        + "; the file is changed, and the next walk corrects the totals", e);
+                LOG.warn(e, "Can't count the change of file for id '{}' in the statistics of the storage {}; the file is "
+                        + "changed, and the next walk corrects the totals", id, rootDirectory);
             } else {
-                LOG.log(System.Logger.Level.DEBUG, "Still can't count the changes in the statistics of the storage "
-                        + rootDirectory, e);
+                LOG.debug(e, "Still can't count the changes in the statistics of the storage {}", rootDirectory);
             }
         }
     }
@@ -928,8 +924,8 @@ public class FileStorage implements IStorage, AutoCloseable {
             }
         } catch (IOException | RuntimeException e) {
             directorySyncFailed = true;
-            LOG.log(System.Logger.Level.WARNING, "Can't write the directories of the storage " + rootDirectory
-                    + " to the disk; a file saved just before a power loss may be lost", e);
+            LOG.warn(e, "Can't write the directories of the storage {} to the disk; a file saved just before a power "
+                    + "loss may be lost", rootDirectory);
         }
     }
 

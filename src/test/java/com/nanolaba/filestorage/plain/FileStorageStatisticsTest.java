@@ -4,6 +4,8 @@ import com.nanolaba.filestorage.DayInfo;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.TestClock;
 import com.nanolaba.filestorage.util.DayChanges;
+import com.nanolaba.logging.LogEntry;
+import com.nanolaba.logging.MemoryLogger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,14 +32,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import java.util.logging.Handler;
-import java.util.logging.Level;
-import java.util.logging.LogRecord;
-import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -234,47 +231,18 @@ class FileStorageStatisticsTest {
     }
 
     /**
-     * Runs the action and returns what the loggers of the classes logged meanwhile, instead of printing it.
+     * Runs the action and returns what was logged meanwhile, by any thread, instead of printing it.
      */
-    private static List<LogRecord> logged(Action action, Class<?>... types) throws Exception {
-        List<LogRecord> records = new CopyOnWriteArrayList<>();
-        Handler handler = new Handler() {
-            @Override
-            public void publish(LogRecord record) {
-                records.add(record);
-            }
-
-            @Override
-            public void flush() {
-            }
-
-            @Override
-            public void close() {
-            }
-        };
-        List<Logger> loggers = new ArrayList<>();
-        List<Boolean> useParentHandlers = new ArrayList<>();
-        for (Class<?> type : types) {
-            Logger logger = Logger.getLogger(type.getName());
-            loggers.add(logger);
-            useParentHandlers.add(logger.getUseParentHandlers());
-            logger.addHandler(handler);
-            logger.setUseParentHandlers(false);
-        }
-        try {
+    private static List<LogEntry> logged(Action action) throws Exception {
+        try (MemoryLogger memory = MemoryLogger.install()) {
             action.run();
-        } finally {
-            for (int i = 0; i < loggers.size(); i++) {
-                loggers.get(i).removeHandler(handler);
-                loggers.get(i).setUseParentHandlers(useParentHandlers.get(i));
-            }
+            return memory.getEntries();
         }
-        return records;
     }
 
-    private static List<LogRecord> warnings(List<LogRecord> records, Class<?> type) {
-        return records.stream()
-                .filter(r -> r.getLevel() == Level.WARNING && r.getLoggerName().equals(type.getName()))
+    private static List<LogEntry> warnings(List<LogEntry> entries, Class<?> type) {
+        return entries.stream()
+                .filter(e -> e.getLevel() == LogEntry.LogEntryLevel.WARN && e.getSourceClass() == type)
                 .collect(Collectors.toList());
     }
 
@@ -868,7 +836,7 @@ class FileStorageStatisticsTest {
         properties.setProperty("created", Instant.MIN.toString());
         writeStatisticsProperties(properties);
 
-        List<LogRecord> records = logged(() -> {
+        List<LogEntry> records = logged(() -> {
             try (FileStorage storage = tracked(tempDir, Clock.systemUTC())) {
                 storage.save(1L, bytes("333"));
                 storage.delete(2L);
@@ -876,7 +844,7 @@ class FileStorageStatisticsTest {
                 assertEquals(3L, storage.size(1L));
                 assertFalse(storage.isExists(2L));
             }
-        }, FileStorage.class, FileStorageInfo.class);
+        });
 
         assertEquals(1, warnings(records, FileStorage.class).size(), records.toString());
     }
@@ -1216,7 +1184,7 @@ class FileStorageStatisticsTest {
     @Test
     void aFailedWalkIsNotTakenForADoneOne() throws Exception {
         CountDownLatch failed = new CountDownLatch(1);
-        List<LogRecord> records = logged(() -> {
+        List<LogEntry> records = logged(() -> {
             try (FileStorageInfo info = new FileStorageInfo(tempDir.toAbsolutePath().normalize(), noon(),
                     ZoneOffset.UTC)) {
                 info.startTracking(Duration.ofHours(1), LocalTime.of(3, 0), Duration.ZERO, walked -> {
@@ -1227,7 +1195,7 @@ class FileStorageStatisticsTest {
 
                 assertNull(info.getLastRebuild());
             }
-        }, FileStorageInfo.class);
+        });
 
         assertNull(lastRebuildOnDisk(tempDir), "the failed walk is not the last walk");
         assertFalse(statisticsProperties().containsKey("walkClaimed"), "the failed walk has withdrawn its claim");
@@ -1313,7 +1281,7 @@ class FileStorageStatisticsTest {
         try (FileStorage first = tracked(tempDir, Clock.systemUTC())) {
             first.save(1L, bytes("1"));
         }
-        List<LogRecord> records = logged(() -> {
+        List<LogEntry> records = logged(() -> {
             FileStorage storage = new FileStorage();
             storage.setRootDirectory(tempDir.toString());
             storage.setTrackStatistics(true);
@@ -1323,9 +1291,10 @@ class FileStorageStatisticsTest {
             storage.close();
 
             assertEquals(1L, info(storage).getFileCount());
-        }, FileStorageInfo.class);
-        assertTrue(records.stream().anyMatch(r -> r.getLevel() == Level.WARNING
-                        && r.getMessage().contains("zone Z") && r.getMessage().contains("Europe/Berlin")),
-                () -> records.stream().map(LogRecord::getMessage).collect(Collectors.toList()).toString());
+        });
+        assertTrue(records.stream().anyMatch(r -> r.getLevel() == LogEntry.LogEntryLevel.WARN
+                        && r.getFormattedMessage().contains("zone Z")
+                        && r.getFormattedMessage().contains("Europe/Berlin")),
+                () -> records.stream().map(LogEntry::getFormattedMessage).collect(Collectors.toList()).toString());
     }
 }

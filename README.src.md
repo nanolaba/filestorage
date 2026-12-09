@@ -1,0 +1,413 @@
+<!--@nrg.languages=en,ru-->
+<!--@nrg.defaultLanguage=en-->
+
+<!--@name=**FileStorage**-->
+<!--@stableVersion=${pom.properties.filestorage.stableVersion}-->
+<!--@devVersion=${pom.version}-->
+<!--@repo=${pom.scm.url}-->
+<!--@javadoc=https://javadoc.io/doc/${pom.groupId}/${pom.artifactId}-->
+<!--@examples=src/test/java/com/nanolaba/filestorage/examples-->
+Maintainer note: the stable version is the filestorage.stableVersion property in pom.xml, bump it after every release. The development version is the project version.<!--nrg.ignore-->
+
+${widget:languages}
+
+${widget:badge(type='github-workflow', repo='nanolaba/filestorage', workflow='ci.yml', name='CI', alt='CI build status')}
+${widget:badge(type='maven-central', coordinates='${pom.groupId}:${pom.artifactId}')}
+${widget:badge(type='custom', label='javadoc', message='${stableVersion}', color='blue', url='${javadoc}/${stableVersion}', alt='API documentation on javadoc.io')}
+${widget:badge(type='custom', label='java', message='${pom.properties.maven.compiler.release}+', color='blue', url='https://adoptium.net/', alt='Java 17 or newer')}
+${widget:badge(type='custom', label='mutation coverage', message='100%25', color='brightgreen', url='https://pitest.org/', alt='Every mutant of pitest is killed')}
+${widget:badge(type='license', value='Apache-2.0', url='https://www.apache.org/licenses/LICENSE-2.0')}
+
+# ${en:'FileStorage: files by a numeric id for Java', ru:'FileStorage: файлы по числовому id для Java'}
+
+${name} is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,<!--en-->
+`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; or gzip-compressed over<!--en-->
+either. It is made for the attachments of an application whose database refers to them by id: a save<!--en-->
+never leaves a half-written file, a staged save follows a database transaction, every save reports<!--en-->
+the SHA-256 of its content, and the storage can keep statistics by day of what it holds.<!--en-->
+${name} — небольшая библиотека для Java 17, которая хранит файлы («блобы») по идентификатору `Long`<!--ru-->
+за одним интерфейсом `IStorage`: на диске, по файлу на id в дереве каталогов; в памяти, для тестов;<!--ru-->
+или в сжатом gzip виде поверх любого из них. Она сделана для вложений приложения, база данных которого<!--ru-->
+ссылается на них по id: сохранение никогда не оставляет недописанный файл, отложенное сохранение следует<!--ru-->
+за транзакцией базы, каждое сохранение возвращает SHA-256 содержимого, а хранилище может вести<!--ru-->
+статистику по дням: сколько в нём файлов и байтов.<!--ru-->
+
+The files stay plain files: `<root>/123/456/7.dt` is the file with id 1234567, which `cp`, `rsync`<!--en-->
+and a backup copy as they are, and a gzip storage keeps standard `.gz` files that `zcat` reads.<!--en-->
+Файлы остаются обычными файлами: `<root>/123/456/7.dt` — это файл с id 1234567, который `cp`, `rsync`<!--ru-->
+и резервное копирование переносят как есть, а gzip-хранилище держит стандартные файлы `.gz`, которые читает `zcat`.<!--ru-->
+
+**${en:'Questions and feedback', ru:'Вопросы и отзывы'}:** [Discussions](${repo}/discussions) · **${en:'bugs', ru:'ошибки'}:** [Issues](${repo}/issues/new/choose) · ${en:'English or Russian', ru:'на русском или английском'}
+
+${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержание'}", ordered = "true", numbering-style = "dotted")}
+
+## ${en:'Why FileStorage', ru:'Зачем нужен FileStorage'}
+
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
+- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
+- **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.<!--en-->
+- **Сохранение — всё или ничего.** Файл пишется под временным именем рядом с целевым и переименовывается поверх него: читатель никогда не видит недописанный файл, а неудачное сохранение оставляет прежнюю версию. С `syncOnSave` (по умолчанию) данные оказываются на диске до переименования, поэтому и отключение питания не оставит под этим именем пустой файл.<!--ru-->
+- **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.<!--en-->
+- **Файлы, которые следуют за транзакцией.** `stage()` записывает новую версию, не показывая её; `commit()` после коммита базы делает её текущей, `discard()` после отката выбрасывает.<!--ru-->
+- **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.<!--en-->
+- **SHA-256 каждого сохранения** считается по ходу чтения входного потока, без второго прохода: храните его рядом с id, чтобы потом проверить файл.<!--ru-->
+- **Streams of any size.** Nothing is held in memory: a save copies through one buffer, and a test streams a file over 4 GB on request.<!--en-->
+- **Потоки любого размера.** В памяти ничего не накапливается: сохранение копирует через один буфер, а тест по запросу прогоняет файл больше 4 ГБ.<!--ru-->
+- **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: 64 MB of random bytes take 12 ms instead of 1.5 s. The uncompressed size can be kept next to the file, so `size()` does not decompress.<!--en-->
+- **Сжатие, которое не тратит процессор впустую.** Файл, первые 64 КБ которого не сжимаются, например JPEG или ZIP, сохраняется без сжатия: 64 МБ случайных байтов занимают 12 мс вместо 1,5 с. Несжатый размер можно хранить рядом с файлом, чтобы `size()` не распаковывал его.<!--ru-->
+- **Statistics by day.** Files and bytes added and removed per day, the totals and the free space of the volume, kept in CSV files next to the data; several instances and processes on one root add up, and a daily walk of the tree corrects what a crash lost.<!--en-->
+- **Статистика по дням.** Сколько файлов и байтов добавлено и удалено за день, итоги и свободное место на томе — в CSV-файлах рядом с данными; несколько экземпляров и процессов над одним корнем складывают свои изменения, а ежедневный обход дерева исправляет то, что потерял сбой.<!--ru-->
+- **A format you can roll back.** The directory layout and every file the storage writes stay readable by older versions, and a storage refuses a root that was set up with another layout instead of mixing two.<!--en-->
+- **Формат, к которому можно откатиться.** Структура каталогов и все служебные файлы остаются читаемыми для старых версий, а хранилище отказывается открыть корень, настроенный под другую структуру, вместо того чтобы смешать две.<!--ru-->
+- **Thread-safe, Java 17+, one small dependency:** [Nanolog](https://github.com/nanolaba/nanolog) for logging, which has no dependencies of its own. Every mutant of [pitest](https://pitest.org/) is killed by the tests, and the build fails if one survives.<!--en-->
+- **Потокобезопасна, Java 17+, одна маленькая зависимость:** [Nanolog](https://github.com/nanolaba/nanolog) для логирования, у которого своих зависимостей нет. Тесты убивают каждого мутанта [pitest](https://pitest.org/), и сборка падает, если хоть один выжил.<!--ru-->
+
+## ${en:'Installation', ru:'Установка'}
+
+${en:'The latest stable version is', ru:'Последняя стабильная версия —'} **${stableVersion}**${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)', text="; ${en:'the version under development is', ru:'версия в разработке —'} **${pom.version}** (${en:'see', ru:'см.'} [Changelog](#changelog))")}.
+
+Maven:
+
+```xml
+<dependency>
+    <groupId>${pom.groupId}</groupId>
+    <artifactId>${pom.artifactId}</artifactId>
+    <version>${stableVersion}</version>
+</dependency>
+```
+
+Gradle:
+
+```groovy
+implementation '${pom.groupId}:${pom.artifactId}:${stableVersion}'
+```
+
+${en:'The library needs Java 17 or newer.', ru:'Библиотеке нужна Java 17 или новее.'}
+
+## ${en:'Quick start', ru:'Быстрый старт'}
+
+${widget:import(path='${examples}/QuickStartExample.java', region='quickstart', wrap='true')}
+
+Configure a storage with its setters and call `init()` before use; that is also how a Spring bean with<!--en-->
+`init-method="init"` sets it up (see [Spring](#spring)). The id `1234567` is cut into groups of three digits:<!--en-->
+every group but the last is a directory, the last one the file name, so the file is `<root>/123/456/7.dt`.<!--en-->
+Хранилище настраивается сеттерами, перед использованием вызывается `init()`; так же его настраивает<!--ru-->
+Spring-бин с `init-method="init"` (см. [Spring](#spring)). Id `1234567` разрезается на группы по три цифры:<!--ru-->
+каждая группа, кроме последней, — каталог, последняя — имя файла, поэтому файл — `<root>/123/456/7.dt`.<!--ru-->
+
+## ${en:'Storages', ru:'Хранилища'}
+
+### FileStorage
+
+${en:'One file per id on disk. With the default settings the root looks like this:', ru:'По файлу на id на диске. С настройками по умолчанию корень выглядит так:'}
+
+```
+<root>/
+├── storage.properties     # the layout: datafileExtension=dt, maxSubdirNameLength=3<!--en-->
+├── storage.properties     # структура: datafileExtension=dt, maxSubdirNameLength=3<!--ru-->
+├── 7.dt                   # id 7
+├── 123/
+│   ├── 456/
+│   │   └── 7.dt           # id 1234567
+│   └── 4.dt               # id 1234
+└── -12/
+    └── 3.dt               # id -123
+```
+
+| ${en:'Setting', ru:'Настройка'} | ${en:'Default', ru:'По умолчанию'} | ${en:'What it does', ru:'Что делает'} |
+|---|---|---|
+| `rootDirectory` | | ${en:'The root of the storage; required.', ru:'Корень хранилища; обязательна.'} |
+| `createRootDirectory` | `true` | ${en:'Whether `init()` creates a missing root. Turn it off where the storage already exists, so a misspelt path fails instead of starting an empty storage.', ru:'Создаёт ли `init()` отсутствующий корень. Выключите там, где хранилище уже есть, чтобы опечатка в пути приводила к ошибке, а не к новому пустому хранилищу.'} |
+| `datafileExtension` | `dt` | ${en:'The extension of the data files, without the dot. Part of the format on disk.', ru:'Расширение файлов данных, без точки. Часть формата на диске.'} |
+| `maxSubdirNameLength` | `3` | ${en:'The number of digits in a directory name. Part of the format on disk.', ru:'Число цифр в имени каталога. Часть формата на диске.'} |
+| `syncOnSave` | `true` | ${en:'Whether a save returns only once the file is on the disk. It costs a few milliseconds a save, more on slow disks.', ru:'Возвращается ли сохранение только после того, как файл оказался на диске. Стоит несколько миллисекунд на сохранение, на медленных дисках больше.'} |
+| `bufferSize` | `65536` | ${en:'The buffer of a copy, in bytes.', ru:'Буфер копирования, в байтах.'} |
+| `trackStatistics` | `false` | ${en:'Whether the storage counts its changes by day, see [Statistics](#statistics).', ru:'Считает ли хранилище свои изменения по дням, см. [Статистика](#статистика).'} |
+| `statisticsZone` | ${en:'the zone of the system', ru:'зона системы'} | ${en:'Where a day of the statistics begins and ends.', ru:'Где начинается и заканчивается день статистики.'} |
+| `statisticsFlushInterval` | ${en:'5 s', ru:'5 с'} | ${en:'How often the counted changes are written.', ru:'Как часто посчитанные изменения записываются на диск.'} |
+| `rebuildTime` | `03:00` | ${en:'When the storage walks its tree every day to recount it; `null` for no automatic walks.', ru:'Когда хранилище каждый день обходит дерево, чтобы пересчитать его; `null` — без автоматических обходов.'} |
+| `temporaryFileMaxAge` | ${en:'1 day', ru:'1 день'} | ${en:'How long a temporary file of a save goes unwritten before a walk deletes it as the remains of a killed process.', ru:'Сколько временный файл сохранения может не меняться, прежде чем обход удалит его как остаток убитого процесса.'} |
+| `clock` | ${en:'the system clock', ru:'системные часы'} | ${en:'The clock that dates the changes of the statistics; for tests.', ru:'Часы, которыми датируются изменения статистики; для тестов.'} |
+
+A negative id keeps its minus in the first directory. `init()` writes the layout to `storage.properties`<!--en-->
+and refuses a root that keeps another one, so a `FileStorage` set up with another extension or directory<!--en-->
+length cannot mix its files into the tree. Directories whose names are not digits, such as `statistics/`<!--en-->
+or another storage nested in the root, are left alone by the storage.<!--en-->
+Отрицательный id сохраняет минус в первом каталоге. `init()` записывает структуру в `storage.properties`<!--ru-->
+и отказывается открыть корень, где записана другая, поэтому `FileStorage`, настроенный на другое расширение<!--ru-->
+или длину имени каталога, не смешает свои файлы с чужими. Каталоги, имена которых не состоят из цифр,<!--ru-->
+например `statistics/` или другое хранилище внутри корня, хранилище не трогает.<!--ru-->
+
+### MemoryStorage
+
+A `ConcurrentHashMap` of byte arrays with the same contract and statistics, for tests and for data that<!--en-->
+may be lost with the process. `setClock(Clock)` dates its statistics in tests.<!--en-->
+`ConcurrentHashMap` массивов байтов с тем же контрактом и статистикой — для тестов и для данных,<!--ru-->
+которые можно потерять вместе с процессом. `setClock(Clock)` задаёт дату статистики в тестах.<!--ru-->
+
+```java
+IStorage storage = new MemoryStorage();
+```
+
+### GzipProxyStorage
+
+${en:'Compresses into another storage as the input is read, on the calling thread:', ru:'Сжимает в другое хранилище по ходу чтения входного потока, в вызывающем потоке:'}
+
+${widget:import(path='${examples}/GzipExample.java', region='gzip', wrap='true')}
+
+| ${en:'Setting', ru:'Настройка'} | ${en:'Default', ru:'По умолчанию'} | ${en:'What it does', ru:'Что делает'} |
+|---|---|---|
+| `originalStorage` | | ${en:'The storage of the compressed files; required.', ru:'Хранилище сжатых файлов; обязательна.'} |
+| `filesizeStorage` | | ${en:'An optional storage of the uncompressed sizes, as decimal text under the same id. Without it `size()` decompresses the whole file.', ru:'Необязательное хранилище несжатых размеров — десятичным текстом под тем же id. Без него `size()` распаковывает файл целиком.'} |
+| `compressionLevel` | `-1` (6) | ${en:'From 1 (fastest) to 9 (smallest). Level 9 compresses text about 3 times slower than level 6 for files 5% smaller.', ru:'От 1 (быстрее всего) до 9 (меньше всего). Уровень 9 сжимает текст примерно втрое медленнее уровня 6, а файлы получаются на 5% меньше.'} |
+| `skipIncompressible` | `true` | ${en:'Whether a file whose first buffer shrinks by less than 3% is stored at level 0. Still a standard gzip.', ru:'Сохранять ли на уровне 0 файл, первый буфер которого сжимается меньше чем на 3%. Это всё равно стандартный gzip.'} |
+| `bufferSize` | `65536` | ${en:'The buffer of the compression, and the sample that decides whether a file is compressible.', ru:'Буфер сжатия и та порция, по которой решается, сжимается ли файл.'} |
+
+- `size()` is the size before compression; `getStorageInfo()` is that of the original storage, so its totals are compressed bytes.<!--en-->
+- `size()` — размер до сжатия; `getStorageInfo()` — информация исходного хранилища, поэтому её итоги — в сжатых байтах.<!--ru-->
+- A save keeps the size under the same lock as the file and deletes the old size before it replaces the file, so a kept size always belongs to the stored version, even after a killed process.<!--en-->
+- Сохранение записывает размер под той же блокировкой, что и файл, и удаляет старый размер до замены файла, поэтому записанный размер всегда относится к сохранённой версии — даже после убитого процесса.<!--ru-->
+- A failure of the input surfaces inside the save of the original storage, which then keeps the previous version: a truncated gzip is never stored.<!--en-->
+- Ошибка входного потока проявляется внутри сохранения исходного хранилища, и оно оставляет прежнюю версию: обрезанный gzip никогда не сохраняется.<!--ru-->
+- `write()` compresses with the JDK `GZIPOutputStream` and does not skip incompressible content.<!--en-->
+- `write()` сжимает через `GZIPOutputStream` из JDK и не пропускает несжимаемое содержимое.<!--ru-->
+
+### ReadOnlyFileStorage
+
+${en:'For a process that only reads the storage of another application:', ru:'Для процесса, который только читает хранилище другого приложения:'}
+
+${widget:import(path='${examples}/MaintenanceExample.java', region='readonly', wrap='true')}
+
+Configure it with the extension and directory length of the storage that writes the root. `init()` refuses<!--en-->
+a missing root, checks the layout without writing it and starts no thread; `getStorageInfo()` reads the<!--en-->
+statistics the writing application keeps. As the filesize storage of a `GzipProxyStorage` it makes `size()`<!--en-->
+decompress instead of keeping the size.<!--en-->
+Настройте его на расширение и длину имени каталога того хранилища, которое пишет в корень. `init()` отказывается<!--ru-->
+открыть отсутствующий корень, проверяет структуру, не записывая её, и не запускает потоков; `getStorageInfo()`<!--ru-->
+читает статистику, которую ведёт пишущее приложение. Как хранилище размеров `GzipProxyStorage` оно заставляет<!--ru-->
+`size()` распаковывать файл вместо того, чтобы записывать размер.<!--ru-->
+
+## ${en:'Saving', ru:'Сохранение'}
+
+`save(id, in)` replaces the file with this id and closes the input, whether it succeeds or not; if it<!--en-->
+fails, the previous version stays. It returns a `SaveResult`: the number of bytes read from the input and<!--en-->
+their SHA-256 in lowercase hex, the hash of the content as it was given, not of what a `GzipProxyStorage`<!--en-->
+keeps on disk.<!--en-->
+`save(id, in)` заменяет файл с этим id и закрывает входной поток, успешно или нет; при неудаче остаётся<!--ru-->
+прежняя версия. Метод возвращает `SaveResult`: число прочитанных из потока байтов и их SHA-256<!--ru-->
+в шестнадцатеричном виде строчными буквами — хеш содержимого в том виде, в каком его передали, а не того,<!--ru-->
+что `GzipProxyStorage` держит на диске.<!--ru-->
+
+### ${en:'Content the application produces: write', ru:'Содержимое, которое производит приложение: write'}
+
+`write(id, writer)` saves what the writer writes to an `OutputStream`, for a generated document or an<!--en-->
+archive, without holding it in memory or running a second thread for a pipe. The writer may close the stream.<!--en-->
+`write(id, writer)` сохраняет то, что пишет `writer` в `OutputStream`, — для сгенерированного документа<!--ru-->
+или архива, не держа его в памяти и не запуская второй поток ради pipe. `writer` может закрыть поток.<!--ru-->
+
+${widget:import(path='${examples}/WriteExample.java', region='write', wrap='true')}
+
+### ${en:'A file in a database transaction: stage', ru:'Файл в транзакции базы данных: stage'}
+
+`stage(id, in)` writes a new version without showing it: until `commit()` readers get the previous version.<!--en-->
+Stage the file inside the transaction, commit it after the database commits, and let try-with-resources<!--en-->
+discard it when anything before fails:<!--en-->
+`stage(id, in)` записывает новую версию, не показывая её: до `commit()` читатели получают прежнюю.<!--ru-->
+Подготовьте файл внутри транзакции, зафиксируйте его после коммита базы, а при любой ошибке раньше<!--ru-->
+try-with-resources выбросит его сам:<!--ru-->
+
+${widget:import(path='${examples}/StagedSaveExample.java', region='stage', wrap='true')}
+
+A staged file that is neither committed nor discarded, as in a process that dies, is a temporary file next<!--en-->
+to its target; the next walk of the tree deletes it once it is older than `temporaryFileMaxAge`.<!--en-->
+Файл, который не зафиксировали и не выбросили, например в убитом процессе, — это временный файл рядом с целевым;<!--ru-->
+следующий обход дерева удалит его, когда он станет старше `temporaryFileMaxAge`.<!--ru-->
+
+## ${en:'Reading, listing and deleting', ru:'Чтение, перечисление и удаление'}
+
+- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file may be replaced while it is read.<!--en-->
+- `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл можно заменить, пока его читают.<!--ru-->
+- `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.<!--en-->
+- `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.<!--ru-->
+- `delete(id)` of a missing file does nothing.<!--en-->
+- `delete(id)` отсутствующего файла ничего не делает.<!--ru-->
+- `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.<!--en-->
+- `forEachId(action)` обходит все хранимые id в произвольном порядке: чтобы найти файлы, на которые база больше не ссылается, или проверить каждый файл. Подготовленный через `stage()` файл не попадает в обход, пока его не зафиксируют.<!--ru-->
+
+${widget:import(path='${examples}/MaintenanceExample.java', region='cleanup', wrap='true')}
+
+## ${en:'Errors', ru:'Ошибки'}
+
+| ${en:'Situation', ru:'Ситуация'} | ${en:'Thrown', ru:'Исключение'} |
+|---|---|
+| ${en:'A `null` id', ru:'id равен `null`'} | `NullPointerException` |
+| ${en:'Reading a file that is not there', ru:'Чтение отсутствующего файла'} | `StorageFileNotFoundException` |
+| ${en:'Any other failure, such as an I/O error', ru:'Любая другая ошибка, например ввода-вывода'} | `StorageException` |
+| ${en:'A method the storage does not support, such as `save` of a `ReadOnlyFileStorage`', ru:'Метод, который хранилище не поддерживает, например `save` у `ReadOnlyFileStorage`'} | `UnsupportedOperationException` |
+| ${en:'A `FileStorage` used before `init()`', ru:'`FileStorage` используется до `init()`'} | `IllegalStateException` |
+
+`StorageFileNotFoundException` extends `StorageException`, so a web layer can tell "no such file" (a 404)<!--en-->
+from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.<!--en-->
+`StorageException.getFileId()` names the file, or is `null` for a failure of the whole storage.<!--en-->
+`StorageFileNotFoundException` наследует `StorageException`, поэтому веб-слой отличает «нет такого файла» (404)<!--ru-->
+от «хранилище сломалось» (500), не спрашивая сначала `isExists()`, ответ которого другой поток может сделать устаревшим.<!--ru-->
+`StorageException.getFileId()` называет файл или равен `null` для ошибки всего хранилища.<!--ru-->
+
+## ${en:'Durability', ru:'Надёжность записи'}
+
+A save writes `<name>.<counter>.tmp` next to its target and renames it over the target, atomically.<!--en-->
+With `syncOnSave` the data is forced to the disk before the rename and the directory after it, so after<!--en-->
+a power loss the name holds either the old or the new content. Windows cannot force a directory: there<!--en-->
+the rename itself may be lost, giving the previous version back. A rename that fails on Windows because<!--en-->
+another thread replaces the same file is retried for about two seconds.<!--en-->
+Сохранение пишет `<имя>.<счётчик>.tmp` рядом с целевым файлом и атомарно переименовывает его поверх целевого.<!--ru-->
+С `syncOnSave` данные сбрасываются на диск до переименования, а каталог — после, поэтому после отключения<!--ru-->
+питания под этим именем лежит либо старое, либо новое содержимое. Windows не умеет сбрасывать каталог: там<!--ru-->
+само переименование может потеряться, и вернётся прежняя версия. Переименование, которое в Windows не удалось<!--ru-->
+из-за того, что другой поток заменяет тот же файл, повторяется около двух секунд.<!--ru-->
+
+## ${en:'Statistics', ru:'Статистика'}
+
+With `trackStatistics` a `FileStorage` counts every save and delete in memory and keeps a history by day:<!--en-->
+С `trackStatistics` хранилище `FileStorage` считает каждое сохранение и удаление в памяти и ведёт историю по дням:<!--ru-->
+
+${widget:import(path='${examples}/StatisticsExample.java', region='statistics', wrap='true')}
+
+| `DayInfo` | ${en:'Meaning', ru:'Значение'} |
+|---|---|
+| `date` | ${en:'The day, in the zone of the statistics.', ru:'День в зоне статистики.'} |
+| `addedFiles`, `addedBytes` | ${en:'Files saved that day, new ones and new versions, and their size.', ru:'Файлы, сохранённые за день, — новые и новые версии, — и их размер.'} |
+| `removedFiles`, `removedBytes` | ${en:'Files deleted or replaced that day, and their size.', ru:'Файлы, удалённые или заменённые за день, и их размер.'} |
+| `files`, `bytes` | ${en:'Files at the end of the day (today: now), and their size.', ru:'Файлы на конец дня (сегодня — на текущий момент) и их размер.'} |
+| `volumeTotal`, `volumeFree` | ${en:'The size and the free space of the volume, the last measure of the day, or `-1`.', ru:'Размер тома и свободное место на нём, последнее измерение за день, или `-1`.'} |
+| `exact` | ${en:'`false` for a day restored from the files that are there, without the ones deleted since.', ru:'`false` для дня, восстановленного по лежащим файлам, без удалённых с тех пор.'} |
+
+- A save or a delete only changes counters in memory; a daemon thread writes them every `statisticsFlushInterval` and measures the volume once an hour. Changes not yet written are lost if the process dies.<!--en-->
+- Сохранение или удаление меняет только счётчики в памяти; поток-демон записывает их каждые `statisticsFlushInterval` и раз в час измеряет том. Не записанные изменения теряются, если процесс умирает.<!--ru-->
+- Every day at `rebuildTime`, and a minute after `init()` if a walk was missed, another daemon thread walks the tree and recounts the files by the day of their modification time, which corrects the totals. `rebuild()` runs such a walk at once; it also deletes the temporary files of killed saves. Automatic walks of a root run at most once in 20 hours across all instances and processes.<!--en-->
+- Каждый день в `rebuildTime` и через минуту после `init()`, если обход был пропущен, другой поток-демон обходит дерево и пересчитывает файлы по дням их времени изменения, что исправляет итоги. `rebuild()` запускает такой обход сразу; он же удаляет временные файлы убитых сохранений. Автоматические обходы одного корня выполняются не чаще раза в 20 часов на все экземпляры и процессы.<!--ru-->
+- Instances and processes that write one root add up their changes under a file lock. Close a tracking storage (`close()`, or try-with-resources), or its threads outlive it.<!--en-->
+- Экземпляры и процессы, пишущие в один корень, складывают свои изменения под файловой блокировкой. Закрывайте хранилище со статистикой (`close()` или try-with-resources), иначе его потоки переживут его.<!--ru-->
+- Without `trackStatistics` a save takes no lock and counts nothing, and `getStorageInfo()` reads what an instance with statistics or an explicit `rebuild()` wrote.<!--en-->
+- Без `trackStatistics` сохранение не берёт блокировок и ничего не считает, а `getStorageInfo()` читает то, что записал экземпляр со статистикой или явный `rebuild()`.<!--ru-->
+- The statistics are kept in `<root>/statistics/`: a CSV file per year with a row per day, and `statistics.properties`. The totals also go to `<root>/info.properties`, which older versions read.<!--en-->
+- Статистика хранится в `<root>/statistics/`: CSV-файл на год, по строке на день, и `statistics.properties`. Итоги также пишутся в `<root>/info.properties`, который читают старые версии.<!--ru-->
+
+## Spring
+
+${en:'A storage is a plain bean with setters and an `init()` method:', ru:'Хранилище — обычный бин с сеттерами и методом `init()`:'}
+
+```xml
+<bean id="attachments" class="com.nanolaba.filestorage.plain.FileStorage" init-method="init">
+    <property name="rootDirectory" value="\${attachments.root}"/>
+    <property name="createRootDirectory" value="false"/>
+    <property name="trackStatistics" value="true"/>
+</bean>
+```
+
+```java
+@Bean(initMethod = "init")
+public FileStorage attachments(@Value("\${attachments.root}") String root) {
+    FileStorage storage = new FileStorage();
+    storage.setRootDirectory(root);
+    storage.setTrackStatistics(true);
+    return storage;
+}
+```
+
+`FileStorage` is `AutoCloseable`, and Spring closes such a bean with its context by itself, so no<!--en-->
+`destroy-method` is needed.<!--en-->
+`FileStorage` реализует `AutoCloseable`, и Spring сам закрывает такой бин вместе с контекстом, поэтому<!--ru-->
+`destroy-method` не нужен.<!--ru-->
+
+## ${en:'Moving a storage to gzip', ru:'Перевод хранилища на gzip'}
+
+`PlainToGzipConverter` gzips every `.dt` file of a root into a `.gz` file next to it and deletes the<!--en-->
+original; then the root is read by a `GzipProxyStorage` over a `FileStorage` with the extension `gz`:<!--en-->
+`PlainToGzipConverter` сжимает каждый файл `.dt` в корне в файл `.gz` рядом с ним и удаляет оригинал;<!--ru-->
+после этого корень читается через `GzipProxyStorage` поверх `FileStorage` с расширением `gz`:<!--ru-->
+
+${widget:import(path='${examples}/MaintenanceExample.java', region='convert', wrap='true')}
+
+Each `.gz` file appears whole or not at all and keeps the modification time of its original, so the<!--en-->
+statistics keep their days; a conversion that stopped half way is finished by running it again. Run it while<!--en-->
+nothing writes to the storage, and call `rebuild()` afterwards if the storage tracks statistics.<!--en-->
+Каждый файл `.gz` появляется целиком или не появляется вовсе и сохраняет время изменения оригинала, поэтому<!--ru-->
+статистика не теряет свои дни; прерванную конвертацию завершает повторный запуск. Запускайте её, когда<!--ru-->
+в хранилище никто не пишет, а потом вызовите `rebuild()`, если хранилище ведёт статистику.<!--ru-->
+
+## ${en:'Compatibility of the format', ru:'Совместимость формата'}
+
+Older versions read what newer ones write, so an application can roll back the library without migrating<!--en-->
+files: the directory layout, the keys of `storage.properties` (versions before 0.3.0 ignore the file) and of<!--en-->
+`info.properties`, standard gzip, and sizes as decimal text stay as they are. A root written before 0.3.0<!--en-->
+has no `storage.properties`: `init()` checks it against its files and then writes the file.<!--en-->
+Старые версии читают то, что пишут новые, поэтому приложение может откатить библиотеку без миграции файлов:<!--ru-->
+структура каталогов, ключи `storage.properties` (версии до 0.3.0 этот файл игнорируют) и `info.properties`,<!--ru-->
+стандартный gzip и размеры десятичным текстом остаются прежними. У корня, записанного до 0.3.0, нет<!--ru-->
+`storage.properties`: `init()` сверяет с ним файлы и после этого записывает его.<!--ru-->
+
+## ${en:'Logging', ru:'Логирование'}
+
+${name} logs through [Nanolog](https://github.com/nanolaba/nanolog): `INFO` when it creates a storage,<!--en-->
+`WARN` when the statistics cannot be read or written (once for a series of failures; saves never fail<!--en-->
+because of statistics) and `DEBUG` for the details. To pass the lines to SLF4J and so to Logback or<!--en-->
+Log4j 2, and to keep only `INFO` and above of the library:<!--en-->
+${name} логирует через [Nanolog](https://github.com/nanolaba/nanolog): `INFO`, когда создаёт хранилище,<!--ru-->
+`WARN`, когда статистику не удаётся прочитать или записать (один раз на серию ошибок; из-за статистики<!--ru-->
+сохранение никогда не падает), и `DEBUG` для подробностей. Чтобы отдать строки в SLF4J, а значит в Logback<!--ru-->
+или Log4j 2, и оставить от библиотеки только `INFO` и выше:<!--ru-->
+
+```properties
+# nanolog.properties on the classpath of the application, or -D options of the JVM
+nanolog.logger=com.nanolaba.logging.Slf4jLogger
+nanolog.level.com.nanolaba.filestorage=INFO
+```
+
+## ${en:'Thread safety', ru:'Потокобезопасность'}
+
+Every method of every storage may be called from several threads at once. Without statistics a<!--en-->
+`FileStorage` takes no lock; with them, changes of one id are serialized by a lock of that id, so different<!--en-->
+ids never wait for each other. A `StagedSave` is used by one thread at a time.<!--en-->
+Любой метод любого хранилища можно вызывать из нескольких потоков одновременно. Без статистики<!--ru-->
+`FileStorage` не берёт блокировок; со статистикой изменения одного id упорядочивает блокировка этого id,<!--ru-->
+поэтому разные id никогда не ждут друг друга. `StagedSave` используется одним потоком за раз.<!--ru-->
+
+## ${en:'Building from source', ru:'Сборка из исходников'}
+
+```
+mvn test                         # the tests and the mutation analysis, which fails below 100%
+mvn test -Dpit.skip=true         # the tests only
+mvn verify -Dgpg.skip=true       # the jars, with Javadoc that fails on a missing comment
+```
+
+${en:'JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).', ru:'Нужен JDK 17 или новее. См. [CONTRIBUTING.ru.md](CONTRIBUTING.ru.md).'}
+
+## Changelog
+
+${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
+**${pom.version}** (${en:'in development', ru:'в разработке'})
+
+- ${en:'Logging through Nanolog instead of `System.Logger`.', ru:'Логирование через Nanolog вместо `System.Logger`.'}
+- ${en:'Published to Maven Central, with a README in English and Russian, Javadoc on every public member and 100% mutation coverage.', ru:'Публикация в Maven Central, README на английском и русском, Javadoc для каждого публичного элемента и 100% покрытие мутационными тестами.'}
+
+${widget:endIf}
+**0.4.0**
+
+- ${en:'Statistics by day: files and bytes added and removed, totals and the free space of the volume, kept in `statistics/`, with daily walks of the tree. Off by default; a tracking `FileStorage` must be closed.', ru:'Статистика по дням: добавленные и удалённые файлы и байты, итоги и свободное место на томе, хранится в `statistics/`, с ежедневными обходами дерева. По умолчанию выключена; `FileStorage` со статистикой нужно закрывать.'}
+- ${en:'`ReadOnlyFileStorage` opens the storage of another application without changing it.', ru:'`ReadOnlyFileStorage` открывает хранилище другого приложения, ничего в нём не меняя.'}
+- ${en:'Walks and `forEachId()` skip directories whose names are not digits, so a storage nested in the root is left alone.', ru:'Обходы и `forEachId()` пропускают каталоги, имена которых не состоят из цифр, поэтому вложенное в корень хранилище не затрагивается.'}
+
+**0.3.0**
+
+- ${en:'`stage()`, `write()` and `forEachId()`; the SHA-256 of every save; `StorageFileNotFoundException` for a missing file.', ru:'`stage()`, `write()` и `forEachId()`; SHA-256 каждого сохранения; `StorageFileNotFoundException` для отсутствующего файла.'}
+- ${en:'`FileStorage` forces saved files to the disk, keeps its layout in `storage.properties`, refuses a root set up differently and cleans up after cut off saves.', ru:'`FileStorage` сбрасывает сохранённые файлы на диск, записывает свою структуру в `storage.properties`, отказывается открыть корень с другой структурой и убирает остатки прерванных сохранений.'}
+- ${en:'`GzipProxyStorage` stores incompressible files without compressing and drops a kept size before it replaces the file.', ru:'`GzipProxyStorage` сохраняет несжимаемые файлы без сжатия и удаляет записанный размер перед заменой файла.'}
+
+**0.2.0** — ${en:'Java 17, no dependencies at run time.', ru:'Java 17, без зависимостей во время выполнения.'}
+
+**0.1.7** — ${en:'`GzipProxyStorage` keeps the size of the original file, not of the compressed one.', ru:'`GzipProxyStorage` записывает размер исходного файла, а не сжатого.'}
+
+## ${en:'License', ru:'Лицензия'}
+
+[Apache License 2.0](LICENSE)
