@@ -23,6 +23,13 @@ import java.util.Objects;
  */
 public class ReadOnlyFileStorage extends FileStorage {
 
+    /**
+     * A read-only storage with the defaults: set the {@link #setRootDirectory root directory} and the layout of the
+     * storage that wrote it, then call {@link #init()}.
+     */
+    public ReadOnlyFileStorage() {
+    }
+
     @Override
     boolean readOnly() {
         return true;
@@ -44,6 +51,16 @@ public class ReadOnlyFileStorage extends FileStorage {
         }
     }
 
+    /**
+     * Refuses to save: closes the input and throws {@link UnsupportedOperationException}.
+     *
+     * @param id the id of the file, not {@code null}
+     * @param in closed unread
+     * @return never returns normally
+     * @throws StorageException never: the save is refused
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws UnsupportedOperationException always otherwise
+     */
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
         closeQuietly(in);
@@ -51,6 +68,16 @@ public class ReadOnlyFileStorage extends FileStorage {
         throw refusal();
     }
 
+    /**
+     * Refuses to stage: closes the input and throws {@link UnsupportedOperationException}.
+     *
+     * @param id the id of the file, not {@code null}
+     * @param in closed unread
+     * @return never returns normally
+     * @throws StorageException never: the save is refused
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws UnsupportedOperationException always otherwise
+     */
     @Override
     public StagedSave stage(Long id, InputStream in) throws StorageException {
         closeQuietly(in);
@@ -58,18 +85,42 @@ public class ReadOnlyFileStorage extends FileStorage {
         throw refusal();
     }
 
+    /**
+     * Refuses to save: throws {@link UnsupportedOperationException} without calling the writer.
+     *
+     * @param id     the id of the file, not {@code null}
+     * @param writer not called
+     * @return never returns normally
+     * @throws StorageException never: the save is refused
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws UnsupportedOperationException always otherwise
+     */
     @Override
     public SaveResult write(Long id, ContentWriter writer) throws StorageException {
         Objects.requireNonNull(id, "id");
         throw refusal();
     }
 
+    /**
+     * Refuses to delete: throws {@link UnsupportedOperationException}, even for a missing file.
+     *
+     * @param id the id of the file, not {@code null}
+     * @throws StorageException never: the delete is refused
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws UnsupportedOperationException always otherwise
+     */
     @Override
     public void delete(Long id) throws StorageException {
         Objects.requireNonNull(id, "id");
         throw refusal();
     }
 
+    /**
+     * Refuses to walk the tree, which would write the statistics: throws {@link UnsupportedOperationException}.
+     *
+     * @throws StorageException never: the walk is refused
+     * @throws UnsupportedOperationException always
+     */
     @Override
     public void rebuild() throws StorageException {
         throw refusal();
@@ -77,6 +128,9 @@ public class ReadOnlyFileStorage extends FileStorage {
 
     /**
      * Statistics can't be tracked without writing them, so {@code true} is refused.
+     *
+     * @param trackStatistics {@code false}, the only value accepted
+     * @throws UnsupportedOperationException if it is {@code true}
      */
     @Override
     public void setTrackStatistics(boolean trackStatistics) {

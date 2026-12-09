@@ -56,7 +56,8 @@ import java.util.regex.Pattern;
  * empty file under the name either; on Windows the new name may then be lost, giving the previous version back.
  * <p>
  * Configure it with the setters and call {@link #init()} before use; {@link #close()} an instance that
- * {@link #setTrackStatistics tracks statistics}.
+ * {@link #setTrackStatistics tracks statistics}. Before {@code init()} the methods that save or delete a file,
+ * {@link #rebuild()} and {@link #getStorageInfo()} throw {@link IllegalStateException}.
  */
 public class FileStorage implements IStorage, AutoCloseable {
 
@@ -114,12 +115,28 @@ public class FileStorage implements IStorage, AutoCloseable {
 
     private String rootDirectory;
 
+    /**
+     * A storage with the defaults: set at least the {@link #setRootDirectory root directory}, then call
+     * {@link #init()}.
+     */
+    public FileStorage() {
+    }
+
+    /**
+     * The number of characters of the decimal id in a directory name.
+     *
+     * @return the number of characters, see {@link #setMaxSubdirNameLength}
+     */
     public int getMaxSubdirNameLength() {
         return maxSubdirNameLength;
     }
 
     /**
+     * The number of characters of the decimal id in a directory name, and at most in the file name; 3 by default.
      * Part of the format on disk: see {@link StorageLayout}.
+     *
+     * @param maxSubdirNameLength the number of characters, positive
+     * @throws IllegalArgumentException if it is not positive
      */
     public void setMaxSubdirNameLength(int maxSubdirNameLength) {
         if (maxSubdirNameLength <= 0) {
@@ -129,10 +146,21 @@ public class FileStorage implements IStorage, AutoCloseable {
         this.maxSubdirNameLength = maxSubdirNameLength;
     }
 
+    /**
+     * The size of the buffer that copies a stream into a file or out of it.
+     *
+     * @return the size in bytes, see {@link #setBufferSize}
+     */
     public int getBufferSize() {
         return bufferSize;
     }
 
+    /**
+     * The size of the buffer that copies a stream into a file or out of it; 64 KB by default.
+     *
+     * @param bufferSize the size in bytes, positive
+     * @throws IllegalArgumentException if it is not positive
+     */
     public void setBufferSize(int bufferSize) {
         if (bufferSize <= 0) {
             throw new IllegalArgumentException("The buffer size must be positive: " + bufferSize);
@@ -140,17 +168,31 @@ public class FileStorage implements IStorage, AutoCloseable {
         this.bufferSize = bufferSize;
     }
 
+    /**
+     * The directory that holds the files of the storage.
+     *
+     * @return the directory as it was set, or {@code null} if it was not, see {@link #setRootDirectory}
+     */
     public String getRootDirectory() {
         return rootDirectory;
     }
 
+    /**
+     * The extension of the data files.
+     *
+     * @return the extension without the dot, see {@link #setDatafileExtension}
+     */
     public String getDatafileExtension() {
         return datafileExtension;
     }
 
     /**
      * The extension without the dot, such as {@code dt} or {@code gz}. Part of the format on disk: see
-     * {@link StorageLayout}.
+     * {@link StorageLayout}. {@code dt} by default.
+     *
+     * @param datafileExtension the extension without the dot
+     * @throws IllegalArgumentException if it is {@code null} or empty, begins with a dot, ends with a dot or a space,
+     *                                  or holds a slash or a backslash
      */
     public void setDatafileExtension(String datafileExtension) {
         if (datafileExtension == null || datafileExtension.isEmpty()) {
@@ -167,10 +209,21 @@ public class FileStorage implements IStorage, AutoCloseable {
         this.datafileExtension = datafileExtension;
     }
 
+    /**
+     * The directory that holds the files of the storage, absolute or relative to the working directory. Required
+     * before {@link #init()}.
+     *
+     * @param rootDirectory the path of the directory
+     */
     public void setRootDirectory(String rootDirectory) {
         this.rootDirectory = rootDirectory;
     }
 
+    /**
+     * Sets the {@link #setRootDirectory root directory} to the absolute path of a {@link File}.
+     *
+     * @param rootDirectory the directory
+     */
     public void setRootDirectoryFile(File rootDirectory) {
         this.rootDirectory = rootDirectory.getAbsolutePath();
     }
@@ -179,6 +232,9 @@ public class FileStorage implements IStorage, AutoCloseable {
      * Opens the storage in the root directory: creates the directory if it is missing and {@link
      * #setCreateRootDirectory allowed}, checks that its files are laid out as this storage is set up (see
      * {@link StorageLayout}) and, if it {@link #setTrackStatistics tracks statistics}, starts counting.
+     *
+     * @throws StorageException if the root directory is not set, is missing and may not be created or can't be,
+     *                          holds a storage laid out otherwise, or its layout can't be read
      */
     public void init() throws StorageException {
         if (rootDirectory == null) {
@@ -249,6 +305,11 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
     }
 
+    /**
+     * Whether {@link #init()} creates a missing root directory.
+     *
+     * @return {@code true} if it does, see {@link #setCreateRootDirectory}
+     */
     public boolean isCreateRootDirectory() {
         return createRootDirectory;
     }
@@ -256,6 +317,8 @@ public class FileStorage implements IStorage, AutoCloseable {
     /**
      * Whether {@link #init()} creates a missing root directory. On by default; turn it off where the storage
      * already exists, so a misspelt path fails instead of starting an empty storage.
+     *
+     * @param createRootDirectory {@code true} to create a missing root, {@code false} to fail
      */
     public void setCreateRootDirectory(boolean createRootDirectory) {
         this.createRootDirectory = createRootDirectory;
@@ -285,6 +348,9 @@ public class FileStorage implements IStorage, AutoCloseable {
      * saved it. What it can count wrong is limited to the changes during the walk, deletes of files it has not
      * reached yet and changes by other instances, and the next walk corrects it. One walk of a root runs at a time in
      * this process, whichever instance runs it.
+     *
+     * @throws StorageException if the tree can't be walked or the statistics can't be written; then nothing is counted
+     * @throws IllegalStateException if {@link #init()} was not called
      */
     @Override
     public void rebuild() throws StorageException {
@@ -411,6 +477,12 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws IllegalStateException if {@link #init()} was not called
+     */
     @Override
     public SaveResult save(Long id, InputStream in) throws StorageException {
         try (StagedSave staged = stage(id, in)) {
@@ -419,6 +491,12 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws IllegalStateException if {@link #init()} was not called
+     */
     @Override
     public SaveResult write(Long id, ContentWriter writer) throws StorageException {
         Objects.requireNonNull(id, "id");
@@ -431,8 +509,13 @@ public class FileStorage implements IStorage, AutoCloseable {
     }
 
     /**
+     * {@inheritDoc}
+     * <p>
      * Writes the file next to its target under a temporary name, which {@link StagedSave#commit()} renames over the
      * target. A temporary file left by a process that died is deleted by {@link #rebuild()}.
+     *
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws IllegalStateException if {@link #init()} was not called
      */
     @Override
     public StagedSave stage(Long id, InputStream in) throws StorageException {
@@ -497,6 +580,8 @@ public class FileStorage implements IStorage, AutoCloseable {
     }
 
     /**
+     * {@inheritDoc}
+     * <p>
      * Walks the directories of the layout: the ids come from the names of the data files, and a file whose name does
      * not give back its own path, such as one of another layout, is skipped.
      */
@@ -710,6 +795,12 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws IllegalStateException if {@link #init()} was not called
+     */
     @Override
     public void delete(Long id) throws StorageException {
         Objects.requireNonNull(id, "id");
@@ -748,6 +839,13 @@ public class FileStorage implements IStorage, AutoCloseable {
         return Files.exists(path(id));
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * A {@link FileStorageInfo}: without {@link #setTrackStatistics tracking} its methods read what is on the disk.
+     *
+     * @throws IllegalStateException if {@link #init()} was not called
+     */
     @Override
     public IStorageInfo getStorageInfo() throws StorageException {
         return info();
@@ -757,6 +855,11 @@ public class FileStorage implements IStorage, AutoCloseable {
         return getFileForId(rootDirectory, id).toPath();
     }
 
+    /**
+     * Whether the storage counts its changes and keeps the history by day.
+     *
+     * @return {@code true} if it does, see {@link #setTrackStatistics}
+     */
     public boolean isTrackStatistics() {
         return trackStatistics;
     }
@@ -771,40 +874,70 @@ public class FileStorage implements IStorage, AutoCloseable {
      * changes. Turn it on only for a long-lived instance that is {@link #close() closed}: each one holds its own
      * threads, one for the writes and, with a {@link #setRebuildTime time of the walk}, one for the walks. Changes
      * counted after the last write are lost when the process dies; the next walk of the tree corrects the totals.
+     * <p>
+     * The tracking starts with {@link #init()}, so set it before.
+     *
+     * @param trackStatistics {@code true} to count the changes
      */
     public void setTrackStatistics(boolean trackStatistics) {
         this.trackStatistics = trackStatistics;
     }
 
+    /**
+     * The clock of the statistics.
+     *
+     * @return the clock, see {@link #setClock}
+     */
     public Clock getClock() {
         return clock;
     }
 
     /**
      * The clock that dates the changes and the walks of the statistics; the system clock by default. The files
-     * keep the dates the file system gives them.
+     * keep the dates the file system gives them. Set it before {@link #init()}.
+     *
+     * @param clock the clock
+     * @throws NullPointerException if it is {@code null}
      */
     public void setClock(Clock clock) {
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
+    /**
+     * The time zone of the days of the statistics.
+     *
+     * @return the zone, see {@link #setStatisticsZone}
+     */
     public ZoneId getStatisticsZone() {
         return statisticsZone;
     }
 
     /**
-     * The time zone in which the days of the statistics begin and end; the zone of the system by default.
+     * The time zone in which the days of the statistics begin and end; the zone of the system by default. Set it
+     * before {@link #init()}.
+     *
+     * @param statisticsZone the zone
+     * @throws NullPointerException if it is {@code null}
      */
     public void setStatisticsZone(ZoneId statisticsZone) {
         this.statisticsZone = Objects.requireNonNull(statisticsZone, "statisticsZone");
     }
 
+    /**
+     * How often a storage that tracks statistics writes the changes it counted.
+     *
+     * @return the interval, see {@link #setStatisticsFlushInterval}
+     */
     public Duration getStatisticsFlushInterval() {
         return statisticsFlushInterval;
     }
 
     /**
-     * How often a storage that tracks statistics writes the changes it counted; 5 seconds by default.
+     * How often a storage that tracks statistics writes the changes it counted; 5 seconds by default. Set it before
+     * {@link #init()}.
+     *
+     * @param statisticsFlushInterval the interval, positive
+     * @throws IllegalArgumentException if it is {@code null}, zero or negative
      */
     public void setStatisticsFlushInterval(Duration statisticsFlushInterval) {
         if (statisticsFlushInterval == null || statisticsFlushInterval.compareTo(Duration.ZERO) <= 0) {
@@ -813,6 +946,11 @@ public class FileStorage implements IStorage, AutoCloseable {
         this.statisticsFlushInterval = statisticsFlushInterval;
     }
 
+    /**
+     * The time of day at which a storage that tracks statistics walks its tree.
+     *
+     * @return the time, or {@code null} for no automatic walks, see {@link #setRebuildTime}
+     */
     public LocalTime getRebuildTime() {
         return rebuildTime;
     }
@@ -825,7 +963,9 @@ public class FileStorage implements IStorage, AutoCloseable {
      * not a walk done, so the next start catches up. These automatic walks of a root run at most once in 20 hours,
      * whichever instance or process runs them, not while another walk of the root runs in this process, and not
      * within 6 hours of the start of an automatic walk elsewhere that has not ended (after that its process is taken
-     * for dead). {@code null} for no automatic walks at all.
+     * for dead). {@code null} for no automatic walks at all. Set it before {@link #init()}.
+     *
+     * @param rebuildTime the time of day, or {@code null} for no automatic walks
      */
     public void setRebuildTime(LocalTime rebuildTime) {
         this.rebuildTime = rebuildTime;
@@ -857,6 +997,11 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
     }
 
+    /**
+     * How long a temporary file goes unwritten before {@link #rebuild()} deletes it.
+     *
+     * @return the age, see {@link #setTemporaryFileMaxAge}
+     */
     public Duration getTemporaryFileMaxAge() {
         return temporaryFileMaxAge;
     }
@@ -864,6 +1009,9 @@ public class FileStorage implements IStorage, AutoCloseable {
     /**
      * How long a temporary file goes unwritten before {@link #rebuild()} takes it for the remains of a cut off save
      * and deletes it. A day by default: a save writes its file all the time, however slow its input.
+     *
+     * @param temporaryFileMaxAge the age, zero or more
+     * @throws IllegalArgumentException if it is {@code null} or negative
      */
     public void setTemporaryFileMaxAge(Duration temporaryFileMaxAge) {
         if (temporaryFileMaxAge == null || temporaryFileMaxAge.isNegative()) {
@@ -872,6 +1020,11 @@ public class FileStorage implements IStorage, AutoCloseable {
         this.temporaryFileMaxAge = temporaryFileMaxAge;
     }
 
+    /**
+     * Whether a save returns only after the file is on the disk.
+     *
+     * @return {@code true} if it does, see {@link #setSyncOnSave}
+     */
     public boolean isSyncOnSave() {
         return syncOnSave;
     }
@@ -879,13 +1032,19 @@ public class FileStorage implements IStorage, AutoCloseable {
     /**
      * Whether {@link #save} returns only after the file is on the disk, so a power loss right after it can't leave
      * an empty or a half-written file. On by default; it costs a few milliseconds a save, more on slow disks.
+     *
+     * @param syncOnSave {@code true} to force every saved file to the disk
      */
     public void setSyncOnSave(boolean syncOnSave) {
         this.syncOnSave = syncOnSave;
     }
 
     /**
-     * Writes the data of a saved file to the disk before it replaces the previous version.
+     * Writes the data of a saved file to the disk before it replaces the previous version. Called with
+     * {@link #setSyncOnSave sync on save}.
+     *
+     * @param channel the channel of the new version, open for writing
+     * @throws IOException if the data can't be forced: the save fails and the previous version stays
      */
     protected void forceFile(FileChannel channel) throws IOException {
         channel.force(true);
@@ -893,7 +1052,12 @@ public class FileStorage implements IStorage, AutoCloseable {
 
     /**
      * Writes the entries of a directory to the disk, so a file renamed into it keeps its name after a power loss.
-     * Does nothing on Windows, where a directory can't be opened as a file.
+     * Does nothing on Windows, where a directory can't be opened as a file. Called with
+     * {@link #setSyncOnSave sync on save} after the rename.
+     *
+     * @param directory the directory of a saved file, or a directory above it up to the root
+     * @throws IOException if the directory can't be forced: the file is saved anyway, the failure is logged once and
+     *                     this instance forces no directory any more
      */
     protected void forceDirectory(Path directory) throws IOException {
         if (WINDOWS) {
@@ -929,6 +1093,14 @@ public class FileStorage implements IStorage, AutoCloseable {
         }
     }
 
+    /**
+     * The data file of an id under a root directory, laid out as this storage is set up: id 1234567 is
+     * {@code <rootDirectory>/123/456/7.dt} with the defaults. The file may not exist.
+     *
+     * @param rootDirectory the root directory, as for {@link #setRootDirectory}
+     * @param id            the id of the file
+     * @return the absolute path of the file
+     */
     public File getFileForId(String rootDirectory, Long id) {
         String serializedId = serializeId(id);
         StringBuilder path = new StringBuilder(rootDirectory.length() + serializedId.length() * 2 + 8)
@@ -946,6 +1118,12 @@ public class FileStorage implements IStorage, AutoCloseable {
         return new File(path.toString()).getAbsoluteFile();
     }
 
+    /**
+     * The id as the layout writes it: its decimal digits, with a minus for a negative id.
+     *
+     * @param id the id of a file
+     * @return the characters that {@link #getFileForId} cuts into directory names and the file name
+     */
     public String serializeId(Long id) {
         return String.valueOf(id);
     }

@@ -24,8 +24,11 @@ import java.util.regex.Pattern;
  */
 public final class StorageLayout {
 
+    /** The name of the file in the root that keeps the layout. */
     public static final String FILENAME = "storage.properties";
+    /** The key of the extension of the data files in {@link #FILENAME}. */
     public static final String DATAFILE_EXTENSION = "datafileExtension";
+    /** The key of the number of digits in a directory name in {@link #FILENAME}. */
     public static final String MAX_SUBDIR_NAME_LENGTH = "maxSubdirNameLength";
 
     /**
@@ -40,21 +43,42 @@ public final class StorageLayout {
     private final String datafileExtension;
     private final int maxSubdirNameLength;
 
+    /**
+     * A layout, as {@link FileStorage#setDatafileExtension} and {@link FileStorage#setMaxSubdirNameLength} set it.
+     *
+     * @param datafileExtension   the extension of the data files, without the dot
+     * @param maxSubdirNameLength the number of digits in a directory name
+     * @throws NullPointerException if {@code datafileExtension} is {@code null}
+     */
     public StorageLayout(String datafileExtension, int maxSubdirNameLength) {
         this.datafileExtension = Objects.requireNonNull(datafileExtension, "datafileExtension");
         this.maxSubdirNameLength = maxSubdirNameLength;
     }
 
+    /**
+     * The extension of the data files.
+     *
+     * @return the extension without the dot
+     */
     public String getDatafileExtension() {
         return datafileExtension;
     }
 
+    /**
+     * The number of digits in a directory name.
+     *
+     * @return the number of digits
+     */
     public int getMaxSubdirNameLength() {
         return maxSubdirNameLength;
     }
 
     /**
      * The layout kept in the root, or {@code null} if it has none: a new storage or one written before 0.3.0.
+     *
+     * @param root the root directory of the storage
+     * @return the layout of {@link #FILENAME}, or {@code null} if the root has no such file
+     * @throws IOException if the file can't be read, lacks a key or holds a length that is not a number
      */
     public static StorageLayout read(Path root) throws IOException {
         Properties properties = new Properties();
@@ -78,6 +102,9 @@ public final class StorageLayout {
 
     /**
      * Keeps the layout in the root; the file appears whole or not at all.
+     *
+     * @param root the root directory of the storage, which must exist
+     * @throws IOException if the file can't be written
      */
     public void write(Path root) throws IOException {
         Properties properties = new Properties();

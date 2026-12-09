@@ -44,8 +44,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class FileStorageInfo implements IStorageInfo, AutoCloseable {
 
+    /** The key of the number of files in {@code info.properties}. */
     public static final String PROPERTY_FILE_COUNT = "size";
+    /** The key of the total size of the files in {@code info.properties}, in bytes. */
     public static final String PROPERTY_TOTAL_SIZE = "totalsize";
+    /**
+     * The key of the time of the last write in {@code info.properties}, as {@code dd.MM.yyyy HH:mm:ss} in the zone of
+     * the statistics.
+     */
     public static final String PROPERTY_LAST_UPDATE = "lastUpdate";
 
     private static final Duration VOLUME_INTERVAL = Duration.ofHours(1);
