@@ -12,7 +12,7 @@ Fixes are released for the latest version only; older versions get no backports.
 
 | Version | Supported |
 |---|---|
-| `0.4.0` | yes |
+| `1.0.0` | yes |
 | older | no |
 
 ## Reporting a vulnerability

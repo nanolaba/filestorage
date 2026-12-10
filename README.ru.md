@@ -6,7 +6,7 @@
 
 [![CI build status](https://github.com/nanolaba/filestorage/actions/workflows/ci.yml/badge.svg)](https://github.com/nanolaba/filestorage/actions/workflows/ci.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/com.nanolaba/filestorage?label=Maven%20Central)](https://central.sonatype.com/artifact/com.nanolaba/filestorage)
-[![API documentation on javadoc.io](https://img.shields.io/badge/javadoc-0.4.0-blue.svg)](https://javadoc.io/doc/com.nanolaba/filestorage/0.4.0)
+[![API documentation on javadoc.io](https://img.shields.io/badge/javadoc-1.0.0-blue.svg)](https://javadoc.io/doc/com.nanolaba/filestorage/1.0.0)
 [![Java 17 or newer](https://img.shields.io/badge/java-17+-blue.svg)](https://adoptium.net/)
 [![Every mutant of pitest is killed](https://img.shields.io/badge/mutation_coverage-100%25-brightgreen.svg)](https://pitest.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
@@ -65,7 +65,7 @@
 
 ## Установка
 
-Последняя стабильная версия — **0.4.0**; версия в разработке — **0.5.0-SNAPSHOT** (см. [Changelog](#changelog)).
+Последняя стабильная версия — **1.0.0**.
 
 Maven:
 
@@ -73,14 +73,14 @@ Maven:
 <dependency>
     <groupId>com.nanolaba</groupId>
     <artifactId>filestorage</artifactId>
-    <version>0.4.0</version>
+    <version>1.0.0</version>
 </dependency>
 ```
 
 Gradle:
 
 ```groovy
-implementation 'com.nanolaba:filestorage:0.4.0'
+implementation 'com.nanolaba:filestorage:1.0.0'
 ```
 
 Библиотеке нужна Java 17 или новее.
@@ -443,7 +443,7 @@ mvn verify -Dgpg.skip=true       # the jars, with Javadoc that fails on a missin
 
 ## Changelog
 
-**0.5.0-SNAPSHOT** (в разработке)
+**1.0.0**
 
 - Логирование через Nanolog 1.4.2 вместо `System.Logger`; строки `DEBUG` библиотеки выключены, пока приложение их не включит.
 - Публикация в Maven Central, README на английском и русском, Javadoc для каждого публичного элемента и 100% покрытие мутационными тестами.

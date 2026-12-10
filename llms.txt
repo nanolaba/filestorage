@@ -1,6 +1,6 @@
 # FileStorage
 
-> Java 17+ library (`com.nanolaba:filestorage`, latest release 0.4.0) that keeps files by a `Long` id behind one interface, `IStorage`: `FileStorage` on disk (one file per id, `<root>/123/456/7.dt` for id 1234567), `MemoryStorage` in memory, `GzipProxyStorage` compressing over another storage, `ReadOnlyFileStorage` for a root another application writes. Atomic saves, staged saves for database transactions, SHA-256 of every save, statistics by day.
+> Java 17+ library (`com.nanolaba:filestorage`, latest release 1.0.0) that keeps files by a `Long` id behind one interface, `IStorage`: `FileStorage` on disk (one file per id, `<root>/123/456/7.dt` for id 1234567), `MemoryStorage` in memory, `GzipProxyStorage` compressing over another storage, `ReadOnlyFileStorage` for a root another application writes. Atomic saves, staged saves for database transactions, SHA-256 of every save, statistics by day.
 
 Rules for code that uses it:
 

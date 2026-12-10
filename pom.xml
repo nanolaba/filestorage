@@ -13,7 +13,7 @@
         that follow a database transaction, SHA-256 of every save, and daily statistics of files, bytes and free space.
     </description>
 
-    <version>0.5.0-SNAPSHOT</version>
+    <version>1.0.0</version>
     <packaging>jar</packaging>
 
     <properties>
@@ -21,7 +21,7 @@
         <!-- the consumers include an application on Java 19: raise only when they all move on -->
         <maven.compiler.release>17</maven.compiler.release>
         <!-- the latest release, shown by README.src.md; bump after every release -->
-        <filestorage.stableVersion>0.4.0</filestorage.stableVersion>
+        <filestorage.stableVersion>1.0.0</filestorage.stableVersion>
 
         <!-- Mutation testing runs in every build, CI included, and fails it below 100%.
              -Dpit.skip=true (or -DskipTests) skips it; -Dpit.threads=N sets the number of mutation workers. -->

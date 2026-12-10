@@ -398,12 +398,14 @@ ${en:'JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).', ru:'Нужен 
 ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
+${widget:endIf}
+**1.0.0**
+
 - ${en:'Logging through Nanolog 1.4.2 instead of `System.Logger`; the `DEBUG` lines of the library are off unless the application turns them on.', ru:'Логирование через Nanolog 1.4.2 вместо `System.Logger`; строки `DEBUG` библиотеки выключены, пока приложение их не включит.'}
 - ${en:'Published to Maven Central, with a README in English and Russian, Javadoc on every public member and 100% mutation coverage.', ru:'Публикация в Maven Central, README на английском и русском, Javadoc для каждого публичного элемента и 100% покрытие мутационными тестами.'}
 - ${en:'Fixed: with `skipIncompressible`, `GzipProxyStorage` still compressed the first buffer of an incompressible file at the configured level; it is now stored like the rest of the file. The files were standard gzip either way, only CPU time was lost.', ru:'Исправлено: с `skipIncompressible` `GzipProxyStorage` всё же сжимал первый буфер несжимаемого файла на заданном уровне; теперь он сохраняется без сжатия, как и остальной файл. Файлы и раньше были стандартным gzip, терялось только время процессора.'}
 - ${en:'`FileStorage.getFileForId()` and `serializeId()` throw `NullPointerException` for a `null` id, as every method of a storage does, instead of giving the path `<root>/nul/l.dt`.', ru:'`FileStorage.getFileForId()` и `serializeId()` бросают `NullPointerException` для id, равного `null`, как и все методы хранилища, а не возвращают путь `<root>/nul/l.dt`.'}
 
-${widget:endIf}
 **0.4.0**
 
 - ${en:'Statistics by day: files and bytes added and removed, totals and the free space of the volume, kept in `statistics/`, with daily walks of the tree. Off by default; a tracking `FileStorage` must be closed.', ru:'Статистика по дням: добавленные и удалённые файлы и байты, итоги и свободное место на томе, хранится в `statistics/`, с ежедневными обходами дерева. По умолчанию выключена; `FileStorage` со статистикой нужно закрывать.'}

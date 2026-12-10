@@ -6,7 +6,7 @@
 
 [![CI build status](https://github.com/nanolaba/filestorage/actions/workflows/ci.yml/badge.svg)](https://github.com/nanolaba/filestorage/actions/workflows/ci.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/com.nanolaba/filestorage?label=Maven%20Central)](https://central.sonatype.com/artifact/com.nanolaba/filestorage)
-[![API documentation on javadoc.io](https://img.shields.io/badge/javadoc-0.4.0-blue.svg)](https://javadoc.io/doc/com.nanolaba/filestorage/0.4.0)
+[![API documentation on javadoc.io](https://img.shields.io/badge/javadoc-1.0.0-blue.svg)](https://javadoc.io/doc/com.nanolaba/filestorage/1.0.0)
 [![Java 17 or newer](https://img.shields.io/badge/java-17+-blue.svg)](https://adoptium.net/)
 [![Every mutant of pitest is killed](https://img.shields.io/badge/mutation_coverage-100%25-brightgreen.svg)](https://pitest.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
@@ -64,7 +64,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 
 ## Installation
 
-The latest stable version is **0.4.0**; the version under development is **0.5.0-SNAPSHOT** (see [Changelog](#changelog)).
+The latest stable version is **1.0.0**.
 
 Maven:
 
@@ -72,14 +72,14 @@ Maven:
 <dependency>
     <groupId>com.nanolaba</groupId>
     <artifactId>filestorage</artifactId>
-    <version>0.4.0</version>
+    <version>1.0.0</version>
 </dependency>
 ```
 
 Gradle:
 
 ```groovy
-implementation 'com.nanolaba:filestorage:0.4.0'
+implementation 'com.nanolaba:filestorage:1.0.0'
 ```
 
 The library needs Java 17 or newer.
@@ -442,7 +442,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Changelog
 
-**0.5.0-SNAPSHOT** (in development)
+**1.0.0**
 
 - Logging through Nanolog 1.4.2 instead of `System.Logger`; the `DEBUG` lines of the library are off unless the application turns them on.
 - Published to Maven Central, with a README in English and Russian, Javadoc on every public member and 100% mutation coverage.
