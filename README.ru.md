@@ -65,7 +65,7 @@
 
 ## Установка
 
-Последняя стабильная версия — **1.0.0**.
+Последняя стабильная версия — **1.0.0**; версия в разработке — **2.0-SNAPSHOT** (см. [Changelog](#changelog)).
 
 Maven:
 
@@ -442,6 +442,8 @@ mvn verify -Dgpg.skip=true       # the jars, with Javadoc that fails on a missin
 Нужен JDK 17 или новее. См. [CONTRIBUTING.ru.md](CONTRIBUTING.ru.md).
 
 ## Changelog
+
+**2.0-SNAPSHOT** (в разработке)
 
 **1.0.0**
 

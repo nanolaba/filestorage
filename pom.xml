@@ -13,7 +13,7 @@
         that follow a database transaction, SHA-256 of every save, and daily statistics of files, bytes and free space.
     </description>
 
-    <version>1.0.0</version>
+    <version>2.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <properties>
