@@ -10,7 +10,7 @@ header comment because the format starts with the project name.
 <!--nrg.ignore.end-->
 # FileStorage
 
-> Java 17+ library (`${pom.groupId}:${pom.artifactId}`, latest release ${stableVersion}) that keeps files by a `Long` id behind one interface, `IStorage`: `FileStorage` on disk (one file per id, `<root>/123/456/7.dt` for id 1234567), `MemoryStorage` in memory, `GzipProxyStorage` compressing over another storage, `RecordStorage` for tiny values (fixed-size records in a few files), `FallbackStorage` to move a running application from one storage to another, `ReadOnlyFileStorage` for a root another application writes. Atomic saves, staged saves for database transactions, SHA-256 of every save, statistics by day.
+> Java 17+ library (`${pom.groupId}:${pom.artifactId}`, latest release ${stableVersion}) that keeps files by a `Long` id behind one interface, `IStorage`: `FileStorage` on disk (one file per id, `<root>/123/456/7.dt` for id 1234567), `MemoryStorage` in memory, `GzipProxyStorage` compressing over another storage, `EncryptedProxyStorage` encrypting over another storage (AES-256-GCM), `RecordStorage` for tiny values (fixed-size records in a few files), `FallbackStorage` to move a running application from one storage to another, `ReadOnlyFileStorage` for a root another application writes. Atomic saves, staged saves for database transactions, SHA-256 of every save, statistics by day.
 
 Rules for code that uses it:
 
@@ -24,8 +24,9 @@ Rules for code that uses it:
 8. Do not change `datafileExtension` or `maxSubdirNameLength` of an existing root: `init()` refuses a root whose `storage.properties` says otherwise.
 9. For a small value per id, such as a hash, use `RecordStorage`: `recordSize` 32 holds up to 27 bytes, at most 256 holds 251; longer content is a `StorageException`. Ids should be mostly consecutive. A damaged record throws `StorageFileDamagedException`.
 10. To change the storage of a running application, use `FallbackStorage` with `setPrimary(new)`, `setPrevious(old)` (both initialized, different roots), `init()`, and run `migrate()` in a background thread; only one process may write meanwhile. When it returns normally, switch to the new storage alone.
-11. In tests use `MemoryStorage` or a `FileStorage` in a JUnit `@TempDir`.
-12. Logging goes through Nanolog. The library's `DEBUG` lines are off by default (its jar ships `META-INF/nanolog/levels.properties`, read by Nanolog 1.4.2+); `nanolog.level.com.nanolaba.filestorage=DEBUG` turns them on. Route the lines to SLF4J with `nanolog.logger=com.nanolaba.logging.Slf4jLogger`; the levels are then those of the SLF4J backend.
+11. To encrypt the files, put an `EncryptedProxyStorage` (`setOriginalStorage`, `setKey` with 32 random bytes in Base64, `init()`) under the `GzipProxyStorage`, not over it. Read a stream to its end before trusting the content: a damaged file can fail late with an `IOException`. Change the key with `setKey(new)`, `setPreviousKeys(List.of(old))`, `init()` and `reencrypt()`.
+12. In tests use `MemoryStorage` or a `FileStorage` in a JUnit `@TempDir`.
+13. Logging goes through Nanolog. The library's `DEBUG` lines are off by default (its jar ships `META-INF/nanolog/levels.properties`, read by Nanolog 1.4.2+); `nanolog.level.com.nanolaba.filestorage=DEBUG` turns them on. Route the lines to SLF4J with `nanolog.logger=com.nanolaba.logging.Slf4jLogger`; the levels are then those of the SLF4J backend.
 
 ## Docs
 

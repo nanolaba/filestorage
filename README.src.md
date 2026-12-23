@@ -21,14 +21,14 @@ ${widget:badge(type='license', value='Apache-2.0', url='https://www.apache.org/l
 # ${en:'FileStorage: files by a numeric id for Java', ru:'FileStorage: файлы по числовому id для Java'}
 
 ${name} is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,<!--en-->
-`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed over<!--en-->
-either; or, for tiny values, as records of a few large files. It is made for the attachments of an<!--en-->
+`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed or<!--en-->
+encrypted over either; or, for tiny values, as records of a few large files. It is made for the attachments of an<!--en-->
 application whose database refers to them by id: a save never leaves a half-written file,<!--en-->
 a staged save follows a database transaction, every save reports<!--en-->
 the SHA-256 of its content, and the storage can keep statistics by day of what it holds.<!--en-->
 ${name} — небольшая библиотека для Java 17, которая хранит файлы («блобы») по идентификатору `Long`<!--ru-->
 за одним интерфейсом `IStorage`: на диске, по файлу на id в дереве каталогов; в памяти, для тестов;<!--ru-->
-в сжатом виде (gzip) поверх любого из них; или, для крошечных значений, записями в нескольких больших<!--ru-->
+в сжатом (gzip) или зашифрованном виде поверх любого из них; или, для крошечных значений, записями в нескольких больших<!--ru-->
 файлах. Она сделана для вложений приложения, база данных которого ссылается на них по id: сохранение никогда<!--ru-->
 не оставляет недописанный файл, отложенное сохранение следует за транзакцией базы, каждое сохранение<!--ru-->
 возвращает SHA-256 содержимого, а хранилище может вести статистику по дням: сколько в нём файлов и байтов.<!--ru-->
@@ -44,8 +44,8 @@ ${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержан
 
 ## ${en:'Why FileStorage', ru:'Зачем нужен FileStorage'}
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `RecordStorage` packs tiny values into a few files, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
-- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `RecordStorage` складывает крошечные значения в несколько файлов, `FallbackStorage` переводит работающее приложение с одного хранилища на другое, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
+- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `EncryptedProxyStorage` шифрует, `RecordStorage` складывает крошечные значения в несколько файлов, `FallbackStorage` переводит работающее приложение с одного хранилища на другое, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.<!--en-->
 - **Сохранение — всё или ничего.** Файл пишется под временным именем рядом с целевым и переименовывается поверх него: читатель никогда не видит недописанный файл, а неудачное сохранение оставляет прежнюю версию. С `syncOnSave` (по умолчанию) данные оказываются на диске до переименования, поэтому и отключение питания не оставит под этим именем пустой файл.<!--ru-->
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.<!--en-->
@@ -175,6 +175,52 @@ ${widget:import(path='${examples}/GzipExample.java', region='gzip', wrap='true')
 - `write()` compresses with the JDK `GZIPOutputStream` and does not skip incompressible content.<!--en-->
 - `write()` сжимает через `GZIPOutputStream` из JDK и не пропускает несжимаемое содержимое.<!--ru-->
 
+### EncryptedProxyStorage
+
+${en:'Keeps the files encrypted in another storage, with AES-256-GCM from the JDK: whoever gets the disk, a backup or a network share without the key cannot read them.', ru:'Хранит файлы в другом хранилище зашифрованными, через AES-256-GCM из JDK: тот, кому достался диск, резервная копия или сетевой каталог, без ключа их не прочтёт.'}
+
+${widget:import(path='${examples}/EncryptionExample.java', region='encrypt', wrap='true')}
+
+| ${en:'Setting', ru:'Настройка'} | ${en:'Default', ru:'По умолчанию'} | ${en:'What it does', ru:'Что делает'} |
+|---|---|---|
+| `originalStorage` | | ${en:'The storage of the encrypted files; required.', ru:'Хранилище зашифрованных файлов; обязательна.'} |
+| `key` | | ${en:'The key of every saved file: 32 random bytes in Base64, not a password; required.', ru:'Ключ для каждого сохраняемого файла: 32 случайных байта в Base64, а не пароль; обязательна.'} |
+| `previousKeys` | | ${en:'The keys that encrypted files before; they are still read.', ru:'Ключи, которыми файлы шифровались раньше; такие файлы по-прежнему читаются.'} |
+
+- **A lost key means lost files.** Keep a copy of the key, and not in the backup of the files.<!--en-->
+- **Потерян ключ — потеряны файлы.** Храните копию ключа, но не в резервной копии файлов.<!--ru-->
+- It hides the content only, not the ids, the number of the files, their sizes and times. A file that was changed, cut off or renamed to another id is found; an older version of a file put back under its own id is not.<!--en-->
+- Скрыто только содержимое, но не id, число файлов, их размеры и время. Изменённый, обрезанный или переименованный под другой id файл обнаруживается, а возвращённая на место прежняя версия того же файла — нет.<!--ru-->
+- A stream gives a chunk of 64 KB only after it was checked. A damaged file throws `StorageFileDamagedException` when it is opened, or an `IOException` in the middle or at the end of the stream: until the stream ends normally, what was read is only the beginning of the file.<!--en-->
+- Поток отдаёт кусок в 64 КБ только после его проверки. Повреждённый файл бросает `StorageFileDamagedException` при открытии или `IOException` в середине или в конце потока: пока поток не закончился нормально, прочитано только начало файла.<!--ru-->
+- `size()` follows from the size of the stored file. `getStorageInfo()` is that of the original storage, so its totals include the encryption: 64 bytes for a file of up to 64 KB and 16 more for every further 64 KB.<!--en-->
+- `size()` вычисляется по размеру сохранённого файла. `getStorageInfo()` — информация исходного хранилища, поэтому её итоги включают шифрование: 64 байта на файл до 64 КБ и ещё по 16 на каждые следующие 64 КБ.<!--ru-->
+- A file that is not encrypted is refused with a `StorageException`. To encrypt an existing storage, [move it](#${en:'moving-a-running-application-to-another-storage', ru:'перевод-работающего-приложения-на-другое-хранилище'}) to an encrypted one with a root of its own. The deleted originals can stay on the disk and in old backups for a while.<!--en-->
+- Незашифрованный файл отвергается с `StorageException`. Чтобы зашифровать существующее хранилище, [переведите его](#${en:'moving-a-running-application-to-another-storage', ru:'перевод-работающего-приложения-на-другое-хранилище'}) в зашифрованное со своим корнем. Удалённые оригиналы ещё какое-то время могут оставаться на диске и в старых резервных копиях.<!--ru-->
+
+**${en:'To change the key', ru:'Чтобы сменить ключ'}**, ${en:'set the new one, keep the old one among `previousKeys` and call `reencrypt()`:', ru:'задайте новый, старый оставьте в `previousKeys` и вызовите `reencrypt()`:'}
+
+${widget:import(path='${examples}/EncryptionExample.java', region='reencrypt', wrap='true')}
+
+When it returns normally, only the backups still need the old key. A file that fails stays as it is, the others go on,<!--en-->
+and the method throws at the end; run it again for the rest. Meanwhile only one instance in one process may change the<!--en-->
+files.<!--en-->
+Когда метод завершился без ошибки, старый ключ нужен только для резервных копий. Файл, с которым не получилось, остаётся<!--ru-->
+как был, остальные перешифровываются, а в конце метод бросает исключение; чтобы закончить, запустите его снова. Всё это<!--ru-->
+время менять файлы может только один экземпляр в одном процессе.<!--ru-->
+
+**${en:'The format', ru:'Формат'}**, ${en:'for reading the files without this library. Numbers are big-endian, HKDF is RFC 5869 with SHA-256 and gives 32 bytes, `key` is the 32 bytes of the main key:', ru:'чтобы файлы можно было прочитать и без библиотеки. Числа записаны старшим байтом вперёд, HKDF — это RFC 5869 с SHA-256 и результатом в 32 байта, `key` — 32 байта основного ключа:'}
+
+| ${en:'Bytes', ru:'Байты'} | ${en:'Content', ru:'Содержимое'} |
+|---|---|
+| 0–6 | `NANOFSE` |
+| 7 | ${en:'the version of the format, 1', ru:'версия формата, 1'} |
+| 8–15 | ${en:'the id of the key: the first 8 bytes of HKDF(`key`, salt = 32 zero bytes, info = `filestorage key id`)', ru:'идентификатор ключа: первые 8 байтов HKDF(`key`, salt = 32 нулевых байта, info = `filestorage key id`)'} |
+| 16–47 | ${en:'the salt, random for every version of a file', ru:'соль, случайная для каждой версии файла'} |
+| ${en:'from 48', ru:'с 48'} | ${en:'the content in chunks of 65,536 bytes, the last one shorter or as long, each encrypted and followed by its tag of 16 bytes; an empty file has one empty chunk', ru:'содержимое кусками по 65 536 байтов, последний короче или такой же; каждый зашифрован, за ним — его метка в 16 байтов; у пустого файла один пустой кусок'} |
+
+${en:'A chunk is encrypted with AES-256-GCM: the key is HKDF(`key`, salt = the salt of the file, info = `filestorage file key`); the nonce is 3 zero bytes, the number of the chunk from 0 in 8 bytes, and a byte that is 1 for the last chunk and 0 for the others; the additional data are the 48 bytes of the header and the id of the file in 8 bytes.', ru:'Кусок шифруется через AES-256-GCM: ключ — HKDF(`key`, salt = соль файла, info = `filestorage file key`); nonce — 3 нулевых байта, номер куска с 0 в 8 байтах и байт, равный 1 у последнего куска и 0 у остальных; дополнительные данные — 48 байтов заголовка и id файла в 8 байтах.'}
+
 ### ReadOnlyFileStorage
 
 ${en:'For a process that only reads the storage of another application:', ru:'Для процесса, который только читает хранилище другого приложения:'}
@@ -262,12 +308,12 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 
 ## ${en:'Reading, listing and deleting', ru:'Чтение, перечисление и удаление'}
 
-- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file may be replaced while it is read.<!--en-->
-- `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл можно заменить, пока его читают.<!--ru-->
+- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.<!--en-->
+- `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл нельзя заменить, пока открыт его поток: сохранение повторяет попытки около двух секунд и завершается ошибкой, поэтому закрывайте потоки сразу.<!--ru-->
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.<!--en-->
 - `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.<!--ru-->
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage` and `RecordStorage` implement it.<!--en-->
-- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage` и `RecordStorage`.<!--ru-->
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage` and an `EncryptedProxyStorage` over one of them implement it.<!--en-->
+- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage` и в `EncryptedProxyStorage` поверх любого из них.<!--ru-->
 - `delete(id)` of a missing file does nothing.<!--en-->
 - `delete(id)` отсутствующего файла ничего не делает.<!--ru-->
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.<!--en-->
@@ -282,9 +328,10 @@ ${widget:import(path='${examples}/MaintenanceExample.java', region='cleanup', wr
 | ${en:'A `null` id', ru:'id равен `null`'} | `NullPointerException` |
 | ${en:'Reading a file that is not there', ru:'Чтение отсутствующего файла'} | `StorageFileNotFoundException` |
 | ${en:'Reading a damaged record of a `RecordStorage`', ru:'Чтение повреждённой записи `RecordStorage`'} | `StorageFileDamagedException` |
+| ${en:'Reading a file of an `EncryptedProxyStorage` that was changed on the disk', ru:'Чтение файла `EncryptedProxyStorage`, который изменили на диске'} | ${en:'`StorageFileDamagedException`, or an `IOException` of the stream', ru:'`StorageFileDamagedException` или `IOException` потока'} |
 | ${en:'Any other failure, such as an I/O error', ru:'Любая другая ошибка, например ввода-вывода'} | `StorageException` |
 | ${en:'A method the storage does not support, such as `save` of a `ReadOnlyFileStorage`', ru:'Метод, который хранилище не поддерживает, например `save` у `ReadOnlyFileStorage`'} | `UnsupportedOperationException` |
-| ${en:'A `FileStorage`, `RecordStorage` or `FallbackStorage` used before `init()`', ru:'`FileStorage`, `RecordStorage` или `FallbackStorage` используется до `init()`'} | `IllegalStateException` |
+| ${en:'A `FileStorage`, `RecordStorage`, `FallbackStorage` or `EncryptedProxyStorage` used before `init()`', ru:'`FileStorage`, `RecordStorage`, `FallbackStorage` или `EncryptedProxyStorage` используется до `init()`'} | `IllegalStateException` |
 
 `StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)<!--en-->
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.<!--en-->
@@ -368,9 +415,9 @@ public FileStorage attachments(@Value("\${attachments.root}") String root) {
 ## ${en:'Moving a running application to another storage', ru:'Перевод работающего приложения на другое хранилище'}
 
 A `FallbackStorage` stands over the new storage and the old one, so the files move while the application works:<!--en-->
-from plain files to gzip, to another directory or volume, or to a storage of another kind.<!--en-->
+from plain files to gzip or to encrypted ones, to another directory or volume, or to a storage of another kind.<!--en-->
 `FallbackStorage` стоит над новым и старым хранилищами, поэтому файлы переезжают, пока приложение работает:<!--ru-->
-с обычных файлов на gzip, в другой каталог, на другой том или в хранилище другого вида.<!--ru-->
+с обычных файлов на gzip или на зашифрованные, в другой каталог, на другой том или в хранилище другого вида.<!--ru-->
 
 ${widget:import(path='${examples}/MaintenanceExample.java', region='migrate', wrap='true')}
 
@@ -387,8 +434,8 @@ can be deleted, if nothing else is kept in it.<!--en-->
 - Файл, который не удалось перенести, например повреждённый, остаётся в `previous` и по-прежнему читается оттуда; остальные переезжают, а в конце `migrate()` бросает `StorageException`. После 100 ошибок подряд он останавливается сразу: диск полон или пропал. Прерывание его потока останавливает его между двумя файлами. Чтобы перенести остальное, запустите его снова.<!--ru-->
 - While the files move, only one instance in one process may change them: a change and a move of one file wait for each other inside the instance. Other processes that only read need a `FallbackStorage` over the same two storages.<!--en-->
 - Пока файлы переезжают, менять их может только один экземпляр в одном процессе: изменение и перенос одного файла ждут друг друга внутри экземпляра. Другим процессам, которые только читают, нужен свой `FallbackStorage` над теми же двумя хранилищами.<!--ru-->
-- The new storage needs a directory of its own. `init()` refuses two storages of one root, also under a `GzipProxyStorage`: every saved file would be deleted as its own old version. It cannot tell for storages of your own.<!--en-->
-- Новому хранилищу нужен отдельный каталог. `init()` отказывается от двух хранилищ с одним корнем, в том числе под `GzipProxyStorage`: каждый сохранённый файл удалялся бы как собственная старая версия. Для ваших собственных реализаций он этого проверить не может.<!--ru-->
+- The new storage needs a directory of its own. `init()` refuses two storages of one root, also under a `GzipProxyStorage` or an `EncryptedProxyStorage`: every saved file would be deleted as its own old version. It cannot tell for storages of your own.<!--en-->
+- Новому хранилищу нужен отдельный каталог. `init()` отказывается от двух хранилищ с одним корнем, в том числе под `GzipProxyStorage` или `EncryptedProxyStorage`: каждый сохранённый файл удалялся бы как собственная старая версия. Для ваших собственных реализаций он этого проверить не может.<!--ru-->
 - Leave `syncOnSave` of the new storage on: the original is deleted as soon as the copy is saved and checked.<!--en-->
 - Не выключайте `syncOnSave` у нового хранилища: оригинал удаляется сразу после того, как копия сохранена и проверена.<!--ru-->
 - `getStorageInfo()` adds up both storages. In the statistics by day a moved file counts as removed and added on the day of the move, and the history of the old storage stays with it; `PlainToGzipConverter` keeps the days.<!--en-->
@@ -486,6 +533,7 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
 - ${en:'`GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.', ru:'`GzipProxyStorage.size()` читает размер из конца сохранённого файла, и `filesizeStorage` — ещё по файлу на каждый сохранённый — больше не нужен. Он по-прежнему используется для больших файлов старых версий.'}
+- ${en:'`EncryptedProxyStorage` keeps the files encrypted in another storage, with AES-256-GCM and a change of the key.', ru:'`EncryptedProxyStorage` хранит файлы в другом хранилище зашифрованными, через AES-256-GCM, с возможностью сменить ключ.'}
 - ${en:'Fixed: on Windows `rebuild()` could leave out files saved within 16 ms before it, until the next recount.', ru:'Исправлено: в Windows `rebuild()` мог не посчитать файлы, сохранённые не раньше чем за 16 мс до него, до следующего пересчёта.'}
 - ${en:'`FallbackStorage` moves a running application from one storage to another: it saves to the new one, reads both, and `migrate()` moves the files.', ru:'`FallbackStorage` переводит работающее приложение с одного хранилища на другое: сохраняет в новое, читает из обоих, а `migrate()` переносит файлы.'}
 - ${en:'`RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.', ru:'`RecordStorage` хранит крошечные значения, например хеши, записями в нескольких больших файлах, а не по файлу на каждое.'}

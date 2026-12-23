@@ -7,9 +7,11 @@ import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
+import com.nanolaba.filestorage.encrypted.EncryptedProxyStorage;
 import com.nanolaba.filestorage.gzip.GzipProxyStorage;
 import com.nanolaba.filestorage.plain.FileStorage;
 import com.nanolaba.filestorage.plain.RecordStorage;
+import com.nanolaba.filestorage.util.FileByFile;
 import com.nanolaba.filestorage.util.IdLocks;
 import com.nanolaba.filestorage.util.Sha256;
 import com.nanolaba.logging.LOG;
@@ -48,11 +50,6 @@ import java.util.stream.Stream;
  * before that. This storage neither initializes nor closes the two.
  */
 public class FallbackStorage implements IStorage {
-
-    /**
-     * So many files one after another don't fail each for a reason of its own: the disk is full or gone.
-     */
-    private static final int MAX_FAILURES_IN_A_ROW = 100;
 
     /**
      * Saving to one storage and deleting from the other are one step for an id, as is the move of a file.
@@ -122,7 +119,7 @@ public class FallbackStorage implements IStorage {
     /**
      * Checks the two storages. Two that keep their files in the same place are refused, since every saved file would be
      * deleted as its own previous version: one storage on both sides or two of the same root directory, also under a
-     * {@link GzipProxyStorage} or another {@code FallbackStorage}. It can't tell for storages outside this library.
+     * {@link GzipProxyStorage}, an {@link EncryptedProxyStorage} or another {@code FallbackStorage}. It can't tell for storages outside this library.
      *
      * @throws StorageException if both keep their files in the same place, or their root directories can't be compared
      * @throws IllegalStateException if one of them is not set
@@ -151,6 +148,9 @@ public class FallbackStorage implements IStorage {
     private static Stream<IStorage> keepers(IStorage storage) {
         if (storage instanceof GzipProxyStorage) {
             return keepers(((GzipProxyStorage) storage).getOriginalStorage());
+        }
+        if (storage instanceof EncryptedProxyStorage) {
+            return keepers(((EncryptedProxyStorage) storage).getOriginalStorage());
         }
         if (storage instanceof FallbackStorage) {
             return Stream.concat(keepers(((FallbackStorage) storage).primary),
@@ -199,65 +199,8 @@ public class FallbackStorage implements IStorage {
      * @throws IllegalStateException if {@link #init()} was not called
      */
     public long migrate() throws StorageException {
-        Migration migration = new Migration(opened());
-        migration.storages.previous().forEachId(migration::move);
-        return migration.finish();
-    }
-
-    private final class Migration {
-
-        private final Opened storages;
-        private long moved;
-        private long failed;
-        private int failedInARow;
-        private StorageException firstFailure;
-        private Long firstFailedId;
-
-        Migration(Opened storages) {
-            this.storages = storages;
-        }
-
-        void move(Long id) throws StorageException {
-            if (Thread.currentThread().isInterrupted()) {
-                throw interrupted(null, id);
-            }
-            try {
-                if (moveFile(storages, id)) {
-                    moved++;
-                }
-                failedInARow = 0;
-            } catch (StorageException e) {
-                if (Thread.currentThread().isInterrupted()) {
-                    // It closed the file being copied: nothing is wrong with the file.
-                    throw interrupted(e, id);
-                }
-                LOG.warn(e, "Can't move the file {} from the previous storage", id);
-                failed++;
-                failedInARow++;
-                if (firstFailure == null) {
-                    firstFailure = e;
-                    firstFailedId = id;
-                }
-                if (failedInARow == MAX_FAILURES_IN_A_ROW) {
-                    throw new StorageException("The migration has stopped after " + failedInARow + " failures in a row, "
-                            + moved + " files moved: run it again when the storages work", e, id);
-                }
-            }
-        }
-
-        private StorageException interrupted(StorageException cause, Long id) {
-            return new StorageException("The migration was interrupted, " + moved
-                    + " files moved: run it again to move the rest", cause, id);
-        }
-
-        long finish() throws StorageException {
-            if (failed > 0) {
-                throw new StorageException(moved + " files moved from the previous storage; " + failed
-                        + " could not be moved and stay there, see the log", firstFailure, firstFailedId);
-            }
-            LOG.info("Moved {} files from the previous storage", moved);
-            return moved;
-        }
+        Opened storages = opened();
+        return new FileByFile("migration", "moved").run(storages.previous(), id -> moveFile(storages, id));
     }
 
     /**

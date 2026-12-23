@@ -14,8 +14,8 @@
 # FileStorage: files by a numeric id for Java
 
 **FileStorage** is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,
-`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed over
-either; or, for tiny values, as records of a few large files. It is made for the attachments of an
+`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed or
+encrypted over either; or, for tiny values, as records of a few large files. It is made for the attachments of an
 application whose database refers to them by id: a save never leaves a half-written file,
 a staged save follows a database transaction, every save reports
 the SHA-256 of its content, and the storage can keep statistics by day of what it holds.
@@ -33,8 +33,9 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 	- 4.1 [FileStorage](#filestorage)
 	- 4.2 [MemoryStorage](#memorystorage)
 	- 4.3 [GzipProxyStorage](#gzipproxystorage)
-	- 4.4 [ReadOnlyFileStorage](#readonlyfilestorage)
-	- 4.5 [RecordStorage](#recordstorage)
+	- 4.4 [EncryptedProxyStorage](#encryptedproxystorage)
+	- 4.5 [ReadOnlyFileStorage](#readonlyfilestorage)
+	- 4.6 [RecordStorage](#recordstorage)
 - 5 [Saving](#saving)
 	- 5.1 [Content the application produces: write](#content-the-application-produces-write)
 	- 5.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
@@ -55,7 +56,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 
 ## Why FileStorage
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `RecordStorage` packs tiny values into a few files, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.
 - **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.
@@ -199,6 +200,63 @@ long stored = files.size(7L);                    // the size on disk
 - A failure of the input surfaces inside the save of the original storage, which then keeps the previous version: a truncated gzip is never stored.
 - `write()` compresses with the JDK `GZIPOutputStream` and does not skip incompressible content.
 
+### EncryptedProxyStorage
+
+Keeps the files encrypted in another storage, with AES-256-GCM from the JDK: whoever gets the disk, a backup or a network share without the key cannot read them.
+
+```java
+EncryptedProxyStorage encrypted = new EncryptedProxyStorage();
+encrypted.setOriginalStorage(files);     // the files on the disk
+encrypted.setKey(key);                   // openssl rand -base64 32, kept apart from the files
+encrypted.init();
+
+GzipProxyStorage storage = new GzipProxyStorage();
+storage.setOriginalStorage(encrypted);   // compressed first: encrypted data does not compress
+storage.init();
+
+storage.save(7L, input);
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `originalStorage` | | The storage of the encrypted files; required. |
+| `key` | | The key of every saved file: 32 random bytes in Base64, not a password; required. |
+| `previousKeys` | | The keys that encrypted files before; they are still read. |
+
+- **A lost key means lost files.** Keep a copy of the key, and not in the backup of the files.
+- It hides the content only, not the ids, the number of the files, their sizes and times. A file that was changed, cut off or renamed to another id is found; an older version of a file put back under its own id is not.
+- A stream gives a chunk of 64 KB only after it was checked. A damaged file throws `StorageFileDamagedException` when it is opened, or an `IOException` in the middle or at the end of the stream: until the stream ends normally, what was read is only the beginning of the file.
+- `size()` follows from the size of the stored file. `getStorageInfo()` is that of the original storage, so its totals include the encryption: 64 bytes for a file of up to 64 KB and 16 more for every further 64 KB.
+- A file that is not encrypted is refused with a `StorageException`. To encrypt an existing storage, [move it](#moving-a-running-application-to-another-storage) to an encrypted one with a root of its own. The deleted originals can stay on the disk and in old backups for a while.
+
+**To change the key**, set the new one, keep the old one among `previousKeys` and call `reencrypt()`:
+
+```java
+EncryptedProxyStorage rotated = new EncryptedProxyStorage();
+rotated.setOriginalStorage(files);
+rotated.setKey(newKey);                  // encrypts every file saved from now on
+rotated.setPreviousKeys(List.of(key));   // still reads the files encrypted before
+rotated.init();
+
+long changed = rotated.reencrypt();      // in a background thread, while the application works
+```
+
+When it returns normally, only the backups still need the old key. A file that fails stays as it is, the others go on,
+and the method throws at the end; run it again for the rest. Meanwhile only one instance in one process may change the
+files.
+
+**The format**, for reading the files without this library. Numbers are big-endian, HKDF is RFC 5869 with SHA-256 and gives 32 bytes, `key` is the 32 bytes of the main key:
+
+| Bytes | Content |
+|---|---|
+| 0–6 | `NANOFSE` |
+| 7 | the version of the format, 1 |
+| 8–15 | the id of the key: the first 8 bytes of HKDF(`key`, salt = 32 zero bytes, info = `filestorage key id`) |
+| 16–47 | the salt, random for every version of a file |
+| from 48 | the content in chunks of 65,536 bytes, the last one shorter or as long, each encrypted and followed by its tag of 16 bytes; an empty file has one empty chunk |
+
+A chunk is encrypted with AES-256-GCM: the key is HKDF(`key`, salt = the salt of the file, info = `filestorage file key`); the nonce is 3 zero bytes, the number of the chunk from 0 in 8 bytes, and a byte that is 1 for the last chunk and 0 for the others; the additional data are the 48 bytes of the header and the id of the file in 8 bytes.
+
 ### ReadOnlyFileStorage
 
 For a process that only reads the storage of another application:
@@ -307,9 +365,9 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 
 ## Reading, listing and deleting
 
-- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file may be replaced while it is read.
+- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage` and `RecordStorage` implement it.
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage` and an `EncryptedProxyStorage` over one of them implement it.
 - `delete(id)` of a missing file does nothing.
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.
 
@@ -332,9 +390,10 @@ for (Long id : orphans) {
 | A `null` id | `NullPointerException` |
 | Reading a file that is not there | `StorageFileNotFoundException` |
 | Reading a damaged record of a `RecordStorage` | `StorageFileDamagedException` |
+| Reading a file of an `EncryptedProxyStorage` that was changed on the disk | `StorageFileDamagedException`, or an `IOException` of the stream |
 | Any other failure, such as an I/O error | `StorageException` |
 | A method the storage does not support, such as `save` of a `ReadOnlyFileStorage` | `UnsupportedOperationException` |
-| A `FileStorage`, `RecordStorage` or `FallbackStorage` used before `init()` | `IllegalStateException` |
+| A `FileStorage`, `RecordStorage`, `FallbackStorage` or `EncryptedProxyStorage` used before `init()` | `IllegalStateException` |
 
 `StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.
@@ -419,7 +478,7 @@ public FileStorage attachments(@Value("${attachments.root}") String root) {
 ## Moving a running application to another storage
 
 A `FallbackStorage` stands over the new storage and the old one, so the files move while the application works:
-from plain files to gzip, to another directory or volume, or to a storage of another kind.
+from plain files to gzip or to encrypted ones, to another directory or volume, or to a storage of another kind.
 
 ```java
 FileStorage files = new FileStorage();
@@ -445,7 +504,7 @@ can be deleted, if nothing else is kept in it.
 
 - A file that cannot be moved, say a damaged one, stays in `previous` and is still read there; the others move, and `migrate()` throws a `StorageException` at the end. After 100 failures in a row it stops at once: the disk is full or gone. An interrupt of its thread stops it between two files. Run it again to move the rest.
 - While the files move, only one instance in one process may change them: a change and a move of one file wait for each other inside the instance. Other processes that only read need a `FallbackStorage` over the same two storages.
-- The new storage needs a directory of its own. `init()` refuses two storages of one root, also under a `GzipProxyStorage`: every saved file would be deleted as its own old version. It cannot tell for storages of your own.
+- The new storage needs a directory of its own. `init()` refuses two storages of one root, also under a `GzipProxyStorage` or an `EncryptedProxyStorage`: every saved file would be deleted as its own old version. It cannot tell for storages of your own.
 - Leave `syncOnSave` of the new storage on: the original is deleted as soon as the copy is saved and checked.
 - `getStorageInfo()` adds up both storages. In the statistics by day a moved file counts as removed and added on the day of the move, and the history of the old storage stays with it; `PlainToGzipConverter` keeps the days.
 
@@ -526,6 +585,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 **2.0-SNAPSHOT** (in development)
 
 - `GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.
+- `EncryptedProxyStorage` keeps the files encrypted in another storage, with AES-256-GCM and a change of the key.
 - Fixed: on Windows `rebuild()` could leave out files saved within 16 ms before it, until the next recount.
 - `FallbackStorage` moves a running application from one storage to another: it saves to the new one, reads both, and `migrate()` moves the files.
 - `RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.

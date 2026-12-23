@@ -4,6 +4,7 @@ import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.TestStreams;
 import com.nanolaba.filestorage.memory.MemoryStorage;
+import com.nanolaba.filestorage.util.FileByFile;
 import com.nanolaba.logging.LogEntry;
 import com.nanolaba.logging.MemoryLogger;
 import org.junit.jupiter.api.Test;
@@ -53,7 +54,7 @@ class FallbackStorageMigrationTest {
         List<LogEntry> entries;
         try (MemoryLogger memory = MemoryLogger.capture()) {
             assertEquals(5L, storage.migrate());
-            entries = memory.getEntries(FallbackStorage.class);
+            entries = memory.getEntries(FileByFile.class);
         }
 
         assertEquals(0L, left());
@@ -61,7 +62,7 @@ class FallbackStorageMigrationTest {
         assertEquals("file 3", text(primary.readAsStream(3L)));
         assertEquals(1, entries.size(), entries.toString());
         assertEquals(LogEntry.LogEntryLevel.INFO, entries.get(0).getLevel());
-        assertEquals("Moved 5 files from the previous storage", entries.get(0).getFormattedMessage());
+        assertEquals("The migration is complete: 5 files moved", entries.get(0).getFormattedMessage());
         assertEquals(0L, storage.migrate());
     }
 
@@ -130,10 +131,10 @@ class FallbackStorageMigrationTest {
         StorageException e;
         try (MemoryLogger memory = MemoryLogger.capture()) {
             e = assertThrows(StorageException.class, storage::migrate);
-            entries = memory.getEntries(FallbackStorage.class);
+            entries = memory.getEntries(FileByFile.class);
         }
 
-        assertEquals("2 files moved from the previous storage; 1 could not be moved and stay there, see the log",
+        assertEquals("The migration is not complete: 2 files moved, 1 failed and stay as they are, see the log",
                 e.getMessage());
         assertEquals(2L, e.getFileId());
         assertEquals("The copy of file for id '2' differs from the original", e.getCause().getMessage());
@@ -143,7 +144,7 @@ class FallbackStorageMigrationTest {
         assertEquals(1, entries.size(), entries.toString());
         assertEquals(LogEntry.LogEntryLevel.WARN, entries.get(0).getLevel());
         assertSame(e.getCause(), entries.get(0).getThrowable());
-        assertEquals("Can't move the file 2 from the previous storage", entries.get(0).getFormattedMessage());
+        assertEquals("The migration failed for the file 2, which stays as it is", entries.get(0).getFormattedMessage());
     }
 
     @Test
@@ -198,7 +199,7 @@ class FallbackStorageMigrationTest {
 
         StorageException e = assertThrows(StorageException.class, () -> fallback(primary, previous).migrate());
 
-        assertEquals("3 files moved from the previous storage; 2 could not be moved and stay there, see the log",
+        assertEquals("The migration is not complete: 3 files moved, 2 failed and stay as they are, see the log",
                 e.getMessage());
         assertEquals(2L, e.getFileId(), "the first one");
         assertEquals(3L, primary.getStorageInfo().getFileCount());
@@ -226,7 +227,7 @@ class FallbackStorageMigrationTest {
 
         assertEquals(151, tried.size(), "a file that moves starts the count again");
         assertEquals("The migration has stopped after 100 failures in a row, 1 files moved: run it again when the "
-                + "storages work", e.getMessage());
+                + "storage works", e.getMessage());
         assertEquals("disk full", e.getCause().getMessage());
         assertEquals(tried.get(150), e.getFileId());
         assertEquals(299L, left());
@@ -264,7 +265,7 @@ class FallbackStorageMigrationTest {
         StorageException e = assertThrows(StorageException.class, storage::migrate);
 
         assertTrue(Thread.interrupted(), "the interrupt is left to the caller");
-        assertEquals("The migration was interrupted, 2 files moved: run it again to move the rest", e.getMessage());
+        assertEquals("The migration was interrupted, 2 files moved: run it again for the rest", e.getMessage());
         assertNull(e.getCause());
         assertEquals(3L, left());
         assertEquals(3L, storage.migrate());
@@ -289,11 +290,11 @@ class FallbackStorageMigrationTest {
         StorageException e;
         try (MemoryLogger memory = MemoryLogger.capture()) {
             e = assertThrows(StorageException.class, () -> fallback(primary, previous).migrate());
-            entries = memory.getEntries(FallbackStorage.class);
+            entries = memory.getEntries(FileByFile.class);
         }
 
         assertTrue(Thread.interrupted());
-        assertEquals("The migration was interrupted, 0 files moved: run it again to move the rest", e.getMessage());
+        assertEquals("The migration was interrupted, 0 files moved: run it again for the rest", e.getMessage());
         assertSame(cutOff, e.getCause());
         assertEquals(List.of(), entries);
         assertEquals(1L, left());

@@ -29,4 +29,4 @@ Include the version, the JDK, the operating system and file system, what an atta
 
 ## In scope
 
-FileStorage has no network code. What matters is the file system: an id that reaches a file outside the root, a save that a reader sees half-written, a failed save that loses the previous version, or a file of one id returned for another.
+FileStorage has no network code. What matters is the file system: an id that reaches a file outside the root, a save that a reader sees half-written, a failed save that loses the previous version, or a file of one id returned for another. For an EncryptedProxyStorage also: content that can be read without the key, or a changed file read as if it were good.

@@ -16,4 +16,14 @@ public class StorageFileDamagedException extends StorageException {
     public StorageFileDamagedException(Long fileId) {
         super("The file for id '" + fileId + "' is damaged", fileId);
     }
+
+    /**
+     * A failure for the damaged file with this id.
+     *
+     * @param fileId the id of the damaged file
+     * @param cause  what is wrong with it
+     */
+    public StorageFileDamagedException(Long fileId, Throwable cause) {
+        super("The file for id '" + fileId + "' is damaged", cause, fileId);
+    }
 }

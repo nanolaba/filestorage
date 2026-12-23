@@ -6,6 +6,7 @@
  * on disk, {@link com.nanolaba.filestorage.plain.RecordStorage} keeps tiny ones as records of a few files,
  * {@link com.nanolaba.filestorage.plain.ReadOnlyFileStorage} reads a root another process writes,
  * {@link com.nanolaba.filestorage.gzip.GzipProxyStorage} keeps the files gzip-compressed in another storage,
+ * {@link com.nanolaba.filestorage.encrypted.EncryptedProxyStorage} keeps them encrypted there,
  * {@link com.nanolaba.filestorage.memory.MemoryStorage} keeps them in memory and
  * {@link com.nanolaba.filestorage.fallback.FallbackStorage} moves an application from one storage to another.
  */
