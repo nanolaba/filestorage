@@ -2,6 +2,8 @@ package com.nanolaba.filestorage.gzip;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Objects;
 import java.util.function.IntFunction;
 import java.util.zip.CRC32;
@@ -9,6 +11,9 @@ import java.util.zip.Deflater;
 
 /**
  * Reads a source and gives its gzip: the bytes read from this stream form a gzip file (RFC 1952) of the source.
+ * <p>
+ * The file ends with the size of the source: a gzip keeps it modulo 2^32, and one of 4,000,000 bytes or more also ends
+ * with an empty member that holds the whole size, which {@link GzipProxyStorage#size} reads and other readers skip.
  * <p>
  * It compresses on the thread that reads it, a buffer at a time, so a storage can save a compressed copy of a stream
  * of any length without a second thread and without holding the file in memory. A failure of the source is thrown
@@ -39,7 +44,7 @@ public final class GzipCompressingInputStream extends InputStream {
     private Deflater deflater;
     private final CRC32 crc = new CRC32();
     private final byte[] input;
-    private final byte[] trailer = new byte[8];
+    private byte[] trailer;
     private final byte[] singleByte = new byte[1];
 
     private long bytesRead;
@@ -203,21 +208,16 @@ public final class GzipCompressingInputStream extends InputStream {
     }
 
     /**
-     * The CRC-32 and the size modulo 2^32 of the uncompressed data, little-endian.
+     * The CRC-32 and the size modulo 2^32 of the uncompressed data, little-endian; after a lot of data also the member
+     * with the whole size.
      */
     private void startTrailer() {
-        writeInt(trailer, 0, crc.getValue());
-        writeInt(trailer, 4, bytesRead);
+        byte[] member = GzipSize.needsMember(deflater.getBytesWritten()) ? GzipSize.member(bytesRead) : new byte[0];
+        trailer = ByteBuffer.allocate(8 + member.length).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt((int) crc.getValue()).putInt((int) bytesRead).put(member).array();
         trailerPosition = 0;
         // The native memory of the deflater is not needed any more: free it now, not at close().
         deflater.end();
-    }
-
-    private static void writeInt(byte[] b, int offset, long value) {
-        b[offset] = (byte) value;
-        b[offset + 1] = (byte) (value >> 8);
-        b[offset + 2] = (byte) (value >> 16);
-        b[offset + 3] = (byte) (value >> 24);
     }
 
     @Override

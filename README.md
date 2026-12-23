@@ -57,7 +57,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.
 - **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.
 - **Streams of any size.** Nothing is held in memory: a save copies through one buffer, and a test streams a file over 4 GB on request.
-- **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: 64 MB of random bytes take 12 ms instead of 1.5 s. The uncompressed size can be kept next to the file, so `size()` does not decompress.
+- **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: 64 MB of random bytes take 12 ms instead of 1.5 s. The size before compression is read from the end of the stored file, so `size()` does not decompress.
 - **Statistics by day.** Files and bytes added and removed per day, the totals and the free space of the volume, kept in CSV files next to the data; several instances and processes on one root add up, and a daily walk of the tree corrects what a crash lost.
 - **A format you can roll back.** The directory layout and every file the storage writes stay readable by older versions, and a storage refuses a root that was set up with another layout instead of mixing two.
 - **Thread-safe, Java 17+, one small dependency:** [Nanolog](https://github.com/nanolaba/nanolog) for logging, which has no dependencies of its own. Every mutant of [pitest](https://pitest.org/) is killed by the tests, and the build fails if one survives.
@@ -172,14 +172,8 @@ files.setRootDirectory(root.toString());
 files.setDatafileExtension("gz");
 files.init();
 
-FileStorage sizes = new FileStorage();           // <root>/filesizes/7.size
-sizes.setRootDirectory(root.resolve("filesizes").toString());
-sizes.setDatafileExtension("size");
-sizes.init();
-
 GzipProxyStorage storage = new GzipProxyStorage();
 storage.setOriginalStorage(files);
-storage.setFilesizeStorage(sizes);               // optional: size() without decompressing
 storage.setCompressionLevel(Deflater.BEST_SPEED);
 storage.init();
 
@@ -191,13 +185,14 @@ long stored = files.size(7L);                    // the size on disk
 | Setting | Default | What it does |
 |---|---|---|
 | `originalStorage` | | The storage of the compressed files; required. |
-| `filesizeStorage` | | An optional storage of the uncompressed sizes, as decimal text under the same id. Without it `size()` decompresses the whole file. |
+| `filesizeStorage` | | An optional storage of the uncompressed sizes that are not at the end of the files, as decimal text under the same id: of files of about 4 MB and more saved by versions before 2.0, and of all files over a storage of your own without `readTail()`. Without it `size()` decompresses such a file every time. |
 | `compressionLevel` | `-1` (6) | From 1 (fastest) to 9 (smallest). Level 9 compresses text about 3 times slower than level 6 for files 5% smaller. |
 | `skipIncompressible` | `true` | Whether a file whose first buffer shrinks by less than 3% is stored at level 0. Still a standard gzip. |
 | `bufferSize` | `65536` | The buffer of the compression, and the sample that decides whether a file is compressible. |
 
 - `size()` is the size before compression; `getStorageInfo()` is that of the original storage, so its totals are compressed bytes.
-- A save keeps the size under the same lock as the file and deletes the old size before it replaces the file, so a kept size always belongs to the stored version, even after a killed process.
+- The size is in the stored file itself: a gzip ends with the size of its content modulo 2^32, and a file of 4,000,000 bytes or more also ends with an empty gzip member of 34 bytes that holds the whole size. `size()` reads it there without checking the file; `zcat` and older versions skip the member.
+- With a `filesizeStorage`, a save deletes the old size before it replaces the file, so a kept size always belongs to the stored version, even after a killed process.
 - A failure of the input surfaces inside the save of the original storage, which then keeps the previous version: a truncated gzip is never stored.
 - `write()` compresses with the JDK `GZIPOutputStream` and does not skip incompressible content.
 
@@ -219,8 +214,8 @@ try (InputStream in = storage.readAsStream(3L)) {
 
 Configure it with the extension and directory length of the storage that writes the root. `init()` refuses
 a missing root, checks the layout without writing it and starts no thread; `getStorageInfo()` reads the
-statistics the writing application keeps. As the filesize storage of a `GzipProxyStorage` it makes `size()`
-decompress instead of keeping the size.
+statistics the writing application keeps. As the filesize storage of a `GzipProxyStorage` it gives
+the sizes that are there, and `size()` finds a missing one without keeping it.
 
 ## Saving
 
@@ -273,6 +268,7 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 
 - `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file may be replaced while it is read.
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage` and `MemoryStorage` implement it.
 - `delete(id)` of a missing file does nothing.
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.
 
@@ -406,6 +402,11 @@ files: the directory layout, the keys of `storage.properties` (versions before 0
 `info.properties`, standard gzip, and sizes as decimal text stay as they are. A root written before 0.3.0
 has no `storage.properties`: `init()` checks it against its files and then writes the file.
 
+A `GzipProxyStorage` that had a `filesizeStorage` before 2.0 can keep it: new sizes are not added to it, and a save
+deletes the size it replaces, so after a rollback the older version finds no stale size there. Remove the setting
+only together with the stored sizes: a rollback would read them again, wrong for every file replaced since. Without
+them `size()` decompresses the files of about 4 MB and more that the older versions saved.
+
 ## Logging
 
 **FileStorage** logs through [Nanolog](https://github.com/nanolaba/nanolog): `INFO` when it creates a storage,
@@ -443,6 +444,9 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Changelog
 
 **2.0-SNAPSHOT** (in development)
+
+- `GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.
+- `IStorage.readTail()` reads the end of a file with its size.
 
 **1.0.0**
 

@@ -1,5 +1,6 @@
 package com.nanolaba.filestorage.util;
 
+import com.nanolaba.filestorage.TestStreams.PseudoRandomInputStream;
 import com.nanolaba.filestorage.gzip.GzipProxyStorage;
 import com.nanolaba.filestorage.plain.FileStorage;
 import com.nanolaba.filestorage.plain.StorageLayout;
@@ -87,6 +88,31 @@ public class PlainToGzipConverterTest {
         converter.startConversion();
 
         assertTrue(Files.size(root.resolve("1.gz")) > input.length);
+    }
+
+    /**
+     * The size of a converted file is found at its end, however large it is: reading it whole is refused here.
+     */
+    @Test
+    void theSizeOfALargeConvertedFileIsFoundAtItsEnd() throws Exception {
+        fileStorage("dt").save(1L, new PseudoRandomInputStream(4_200_000, 1));
+
+        PlainToGzipConverter converter = new PlainToGzipConverter();
+        converter.setRootFolder(root.toString());
+        converter.startConversion();
+
+        FileStorage files = new FileStorage() {
+            @Override
+            public InputStream readAsStream(Long id) {
+                throw new AssertionError("size() must not read the whole file");
+            }
+        };
+        files.setRootDirectory(root.toString());
+        files.setDatafileExtension("gz");
+        files.init();
+        GzipProxyStorage storage = new GzipProxyStorage();
+        storage.setOriginalStorage(files);
+        assertEquals(4_200_000L, storage.size(1L));
     }
 
     /**

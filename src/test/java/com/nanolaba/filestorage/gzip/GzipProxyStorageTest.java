@@ -43,7 +43,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class GzipProxyStorageTest {
 
-    private final MemoryStorage originalStorage = new MemoryStorage();
+    /**
+     * Without tails the sizes are kept in the filesize storage, which most tests here are about; the sizes found at
+     * the end of the files are tested by {@link GzipProxyStorageSizeTest}.
+     */
+    private final MemoryStorage originalStorage = new StorageWithoutTails();
     private final MemoryStorage filesizeStorage = new MemoryStorage();
     private final GzipProxyStorage storage = new GzipProxyStorage();
 
@@ -245,7 +249,7 @@ public class GzipProxyStorageTest {
      * Stores the file and then, when told to, dies like a killed process: no code after the commit runs. Its save()
      * and write() commit a staged file too.
      */
-    private static final class DyingStorage extends MemoryStorage {
+    private static final class DyingStorage extends StorageWithoutTails {
 
         volatile boolean dieAfterSave;
 
@@ -572,7 +576,7 @@ public class GzipProxyStorageTest {
      */
     @Test
     void theSizeOfAFileDeletedMeanwhileIsZero() throws Exception {
-        MemoryStorage vanishing = new MemoryStorage() {
+        MemoryStorage vanishing = new StorageWithoutTails() {
             @Override
             public boolean isExists(Long id) {
                 return true;
@@ -593,7 +597,7 @@ public class GzipProxyStorageTest {
     void theSizeOfAFileDeletedBeforeTheLockIsZero() throws Exception {
         storage.save(1L, bytes("12345"));
         filesizeStorage.delete(1L);
-        storage.setOriginalStorage(new MemoryStorage() {
+        storage.setOriginalStorage(new StorageWithoutTails() {
             private int checks;
 
             @Override

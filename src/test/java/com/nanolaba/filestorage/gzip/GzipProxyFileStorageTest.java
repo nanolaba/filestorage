@@ -13,6 +13,11 @@ public class GzipProxyFileStorageTest extends AbstractStorageTest<GzipProxyStora
     }
 
     @Override
+    protected boolean readsTails() {
+        return false; // the end of the content is known only after decompressing all of it
+    }
+
+    @Override
     protected GzipProxyStorage createStorage(Path dir) throws Exception {
         GzipProxyStorage storage = new GzipProxyStorage();
         storage.setOriginalStorage(fileStorage(dir.resolve("data")));

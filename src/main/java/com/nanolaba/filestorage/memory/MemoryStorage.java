@@ -1,6 +1,7 @@
 package com.nanolaba.filestorage.memory;
 
 import com.nanolaba.filestorage.DayInfo;
+import com.nanolaba.filestorage.FileTail;
 import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
@@ -20,6 +21,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -211,6 +213,13 @@ public class MemoryStorage implements IStorage {
             throw new StorageFileNotFoundException(id);
         }
         return entry.data();
+    }
+
+    @Override
+    public FileTail readTail(Long id, int maxBytes) throws StorageException {
+        byte[] file = get(id);
+        return new FileTail(file.length, Arrays.copyOfRange(file, file.length - Math.min(maxBytes, file.length),
+                file.length));
     }
 
     @Override

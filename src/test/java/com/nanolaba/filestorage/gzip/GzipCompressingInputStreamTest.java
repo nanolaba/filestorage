@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.zip.Deflater;
@@ -323,6 +324,23 @@ public class GzipCompressingInputStreamTest {
 
         assertArrayEquals(input, gunzip(gzip));
         assertTrue(gzip.length > input.length, "the random sample is stored, compressed to " + gzip.length);
+    }
+
+    /**
+     * A large gzip ends with an empty member that holds the size, whatever the reads it is taken with.
+     */
+    @Test
+    void aLargeGzipEndsWithTheSizeOfTheInput() throws Exception {
+        byte[] input = new PseudoRandomInputStream(4_000_000, 9).readAllBytes();
+
+        byte[] gzip = readAll(skipping(input), 64 * KB);
+        byte[] inSmallReads = readAll(skipping(input), 7);
+
+        assertArrayEquals(GzipSize.member(4_000_000), Arrays.copyOfRange(gzip, gzip.length - 34, gzip.length));
+        assertArrayEquals(GzipSize.member(4_000_000),
+                Arrays.copyOfRange(inSmallReads, inSmallReads.length - 34, inSmallReads.length));
+        assertArrayEquals(input, gunzip(gzip));
+        assertArrayEquals(input, gunzip(inSmallReads));
     }
 
     private static TrackedDeflater tracked(List<TrackedDeflater> deflaters, int level) {

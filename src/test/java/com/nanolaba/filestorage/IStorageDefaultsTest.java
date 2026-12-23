@@ -97,7 +97,7 @@ class IStorageDefaultsTest {
     }
 
     @Test
-    void writingAndListingAreUnsupported() {
+    void writingListingAndReadingTheEndAreUnsupported() {
         OldStorage storage = new OldStorage();
 
         assertEquals(OldStorage.class.getName() + " can't save from a writer",
@@ -106,6 +106,8 @@ class IStorageDefaultsTest {
         assertEquals(OldStorage.class.getName() + " can't list its files",
                 assertThrows(UnsupportedOperationException.class, () -> storage.forEachId(id -> {
                 })).getMessage());
+        assertEquals(OldStorage.class.getName() + " can't read the end of a file",
+                assertThrows(UnsupportedOperationException.class, () -> storage.readTail(1L, 4)).getMessage());
     }
 
     @Test

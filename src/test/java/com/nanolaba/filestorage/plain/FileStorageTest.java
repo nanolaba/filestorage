@@ -286,6 +286,17 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
     }
 
     @Test
+    void theEndOfAFileThatCantBeReadIsNotReportedMissing() throws Exception {
+        Files.createDirectory(tempDir.resolve("7.dt"));
+
+        StorageException e = assertThrows(StorageException.class, () -> storage.readTail(7L, 4));
+
+        assertFalse(e instanceof StorageFileNotFoundException, "there is something in its place: " + e);
+        assertEquals("Can't read the end of file for id '7'", e.getMessage());
+        assertEquals(7L, e.getFileId());
+    }
+
+    @Test
     void bufferSizeMustBePositive() {
         assertThrows(IllegalArgumentException.class, () -> storage.setBufferSize(0));
     }

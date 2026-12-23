@@ -171,6 +171,27 @@ public interface IStorage {
     long size(Long id) throws StorageException;
 
     /**
+     * Reads the end of the file and its size, both of the same version, without reading what comes before: for a
+     * format that keeps something at the end of a file, as a gzip keeps the size of its content.
+     * <p>
+     * The storages of this library that keep the files as they are given implement it; for others, a
+     * {@link com.nanolaba.filestorage.gzip.GzipProxyStorage} among them, it throws
+     * {@link UnsupportedOperationException}.
+     *
+     * @param id       the id of the file, not {@code null}
+     * @param maxBytes how many bytes of the end to read; a shorter file is read whole
+     * @return the end of the file and the size of the whole file
+     * @throws StorageFileNotFoundException if there is no file with this id
+     * @throws StorageException if the file can't be read
+     * @throws NullPointerException if {@code id} is {@code null}
+     * @throws IllegalArgumentException if {@code maxBytes} is negative
+     * @throws UnsupportedOperationException if the storage can't read the end of a file alone
+     */
+    default FileTail readTail(Long id, int maxBytes) throws StorageException {
+        throw new UnsupportedOperationException(getClass().getName() + " can't read the end of a file");
+    }
+
+    /**
      * Whether the storage holds a file with this id. Another thread may save or delete it right after the answer, so
      * to read a file, read it and catch {@link StorageFileNotFoundException} instead.
      *

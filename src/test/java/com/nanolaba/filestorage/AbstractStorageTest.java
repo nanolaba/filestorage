@@ -64,6 +64,13 @@ public abstract class AbstractStorageTest<T extends IStorage> {
         return true;
     }
 
+    /**
+     * Whether the storage can read the end of a file alone.
+     */
+    protected boolean readsTails() {
+        return true;
+    }
+
     @Test
     void theDaysAddUpToTheStoredFiles() throws Exception {
         assumeTrue(tracksStatistics());
@@ -308,6 +315,44 @@ public abstract class AbstractStorageTest<T extends IStorage> {
             e = e.getCause();
         }
         return e;
+    }
+
+    @Test
+    void theEndOfAFileIsReadWithTheSizeOfTheFile() throws Exception {
+        assumeTrue(readsTails());
+        storage.save(1L, bytes("0123456789"));
+
+        FileTail tail = storage.readTail(1L, 4);
+
+        assertEquals(10L, tail.fileSize());
+        assertEquals("6789", new String(tail.bytes(), StandardCharsets.UTF_8));
+        assertEquals(10L, storage.readTail(1L, 0).fileSize());
+        assertEquals(0, storage.readTail(1L, 0).bytes().length);
+    }
+
+    @Test
+    void theEndOfAShortFileIsTheWholeFile() throws Exception {
+        assumeTrue(readsTails());
+        storage.save(1L, bytes("0123456789"));
+        storage.save(2L, bytes(""));
+
+        assertEquals("0123456789", new String(storage.readTail(1L, 10).bytes(), StandardCharsets.UTF_8));
+        assertEquals("0123456789", new String(storage.readTail(1L, 11).bytes(), StandardCharsets.UTF_8));
+        assertEquals(10L, storage.readTail(1L, 11).fileSize());
+        assertEquals(0, storage.readTail(2L, 4).bytes().length);
+        assertEquals(0L, storage.readTail(2L, 4).fileSize());
+    }
+
+    @Test
+    void theEndOfAMissingFileCanNotBeRead() throws Exception {
+        assumeTrue(readsTails());
+        storage.save(1L, bytes("123"));
+
+        StorageException e = assertThrows(StorageFileNotFoundException.class, () -> storage.readTail(7L, 4));
+
+        assertEquals(7L, e.getFileId());
+        assertThrows(NullPointerException.class, () -> storage.readTail(null, 4));
+        assertThrows(IllegalArgumentException.class, () -> storage.readTail(1L, -1));
     }
 
     @Test

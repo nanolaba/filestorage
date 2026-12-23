@@ -53,8 +53,8 @@ ${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержан
 - **SHA-256 каждого сохранения** считается по ходу чтения входного потока, без второго прохода: храните его рядом с id, чтобы потом проверить файл.<!--ru-->
 - **Streams of any size.** Nothing is held in memory: a save copies through one buffer, and a test streams a file over 4 GB on request.<!--en-->
 - **Потоки любого размера.** В памяти ничего не накапливается: сохранение копирует через один буфер, а тест по запросу прогоняет файл больше 4 ГБ.<!--ru-->
-- **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: 64 MB of random bytes take 12 ms instead of 1.5 s. The uncompressed size can be kept next to the file, so `size()` does not decompress.<!--en-->
-- **Сжатие, которое не тратит процессор впустую.** Файл, первые 64 КБ которого не сжимаются, например JPEG или ZIP, сохраняется без сжатия: 64 МБ случайных байтов занимают 12 мс вместо 1,5 с. Несжатый размер можно хранить рядом с файлом, чтобы `size()` не распаковывал его.<!--ru-->
+- **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: 64 MB of random bytes take 12 ms instead of 1.5 s. The size before compression is read from the end of the stored file, so `size()` does not decompress.<!--en-->
+- **Сжатие, которое не тратит процессор впустую.** Файл, первые 64 КБ которого не сжимаются, например JPEG или ZIP, сохраняется без сжатия: 64 МБ случайных байтов занимают 12 мс вместо 1,5 с. Размер до сжатия читается из конца сохранённого файла, поэтому `size()` ничего не распаковывает.<!--ru-->
 - **Statistics by day.** Files and bytes added and removed per day, the totals and the free space of the volume, kept in CSV files next to the data; several instances and processes on one root add up, and a daily walk of the tree corrects what a crash lost.<!--en-->
 - **Статистика по дням.** Сколько файлов и байтов добавлено и удалено за день, итоги и свободное место на томе — в CSV-файлах рядом с данными; несколько экземпляров и процессов над одним корнем складывают свои изменения, а ежедневный обход дерева исправляет то, что потерял сбой.<!--ru-->
 - **A format you can roll back.** The directory layout and every file the storage writes stay readable by older versions, and a storage refuses a root that was set up with another layout instead of mixing two.<!--en-->
@@ -158,15 +158,17 @@ ${widget:import(path='${examples}/GzipExample.java', region='gzip', wrap='true')
 | ${en:'Setting', ru:'Настройка'} | ${en:'Default', ru:'По умолчанию'} | ${en:'What it does', ru:'Что делает'} |
 |---|---|---|
 | `originalStorage` | | ${en:'The storage of the compressed files; required.', ru:'Хранилище сжатых файлов; обязательна.'} |
-| `filesizeStorage` | | ${en:'An optional storage of the uncompressed sizes, as decimal text under the same id. Without it `size()` decompresses the whole file.', ru:'Необязательное хранилище несжатых размеров — десятичным текстом под тем же id. Без него `size()` распаковывает файл целиком.'} |
+| `filesizeStorage` | | ${en:'An optional storage of the uncompressed sizes that are not at the end of the files, as decimal text under the same id: of files of about 4 MB and more saved by versions before 2.0, and of all files over a storage of your own without `readTail()`. Without it `size()` decompresses such a file every time.', ru:'Необязательное хранилище несжатых размеров, которых нет в конце файлов, — десятичным текстом под тем же id: для файлов примерно от 4 МБ, сохранённых версиями до 2.0, и для всех файлов поверх вашего собственного хранилища без `readTail()`. Без него `size()` каждый раз распаковывает такой файл.'} |
 | `compressionLevel` | `-1` (6) | ${en:'From 1 (fastest) to 9 (smallest). Level 9 compresses text about 3 times slower than level 6 for files 5% smaller.', ru:'От 1 (быстрее всего) до 9 (меньше всего). Уровень 9 сжимает текст примерно втрое медленнее уровня 6, а файлы получаются на 5% меньше.'} |
 | `skipIncompressible` | `true` | ${en:'Whether a file whose first buffer shrinks by less than 3% is stored at level 0. Still a standard gzip.', ru:'Сохранять ли на уровне 0 файл, первый буфер которого сжимается меньше чем на 3%. Это всё равно стандартный gzip.'} |
 | `bufferSize` | `65536` | ${en:'The buffer of the compression, and the sample that decides whether a file is compressible.', ru:'Буфер сжатия и та порция, по которой решается, сжимается ли файл.'} |
 
 - `size()` is the size before compression; `getStorageInfo()` is that of the original storage, so its totals are compressed bytes.<!--en-->
 - `size()` — размер до сжатия; `getStorageInfo()` — информация исходного хранилища, поэтому её итоги — в сжатых байтах.<!--ru-->
-- A save keeps the size under the same lock as the file and deletes the old size before it replaces the file, so a kept size always belongs to the stored version, even after a killed process.<!--en-->
-- Сохранение записывает размер под той же блокировкой, что и файл, и удаляет старый размер до замены файла, поэтому записанный размер всегда относится к сохранённой версии — даже после убитого процесса.<!--ru-->
+- The size is in the stored file itself: a gzip ends with the size of its content modulo 2^32, and a file of 4,000,000 bytes or more also ends with an empty gzip member of 34 bytes that holds the whole size. `size()` reads it there without checking the file; `zcat` and older versions skip the member.<!--en-->
+- Размер лежит в самом файле: gzip заканчивается размером содержимого по модулю 2^32, а файл от 4 000 000 байт — ещё и пустым блоком gzip в 34 байта, где размер записан целиком. `size()` читает его оттуда, не проверяя файл; `zcat` и старые версии этот блок пропускают.<!--ru-->
+- With a `filesizeStorage`, a save deletes the old size before it replaces the file, so a kept size always belongs to the stored version, even after a killed process.<!--en-->
+- С `filesizeStorage` сохранение удаляет старый размер до замены файла, поэтому записанный размер всегда относится к сохранённой версии — даже после убитого процесса.<!--ru-->
 - A failure of the input surfaces inside the save of the original storage, which then keeps the previous version: a truncated gzip is never stored.<!--en-->
 - Ошибка входного потока проявляется внутри сохранения исходного хранилища, и оно оставляет прежнюю версию: обрезанный gzip никогда не сохраняется.<!--ru-->
 - `write()` compresses with the JDK `GZIPOutputStream` and does not skip incompressible content.<!--en-->
@@ -180,12 +182,12 @@ ${widget:import(path='${examples}/MaintenanceExample.java', region='readonly', w
 
 Configure it with the extension and directory length of the storage that writes the root. `init()` refuses<!--en-->
 a missing root, checks the layout without writing it and starts no thread; `getStorageInfo()` reads the<!--en-->
-statistics the writing application keeps. As the filesize storage of a `GzipProxyStorage` it makes `size()`<!--en-->
-decompress instead of keeping the size.<!--en-->
+statistics the writing application keeps. As the filesize storage of a `GzipProxyStorage` it gives<!--en-->
+the sizes that are there, and `size()` finds a missing one without keeping it.<!--en-->
 Настройте его на расширение и длину имени каталога того хранилища, которое пишет в корень. `init()` отказывается<!--ru-->
 открыть отсутствующий корень, проверяет структуру, не записывая её, и не запускает потоков; `getStorageInfo()`<!--ru-->
-читает статистику, которую ведёт пишущее приложение. Как хранилище размеров `GzipProxyStorage` оно заставляет<!--ru-->
-`size()` распаковывать файл вместо того, чтобы записывать размер.<!--ru-->
+читает статистику, которую ведёт пишущее приложение. Как хранилище размеров `GzipProxyStorage` оно отдаёт<!--ru-->
+размеры, которые в нём есть, а недостающий `size()` находит, не записывая.<!--ru-->
 
 ## ${en:'Saving', ru:'Сохранение'}
 
@@ -229,6 +231,8 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 - `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл можно заменить, пока его читают.<!--ru-->
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.<!--en-->
 - `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.<!--ru-->
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage` and `MemoryStorage` implement it.<!--en-->
+- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage` и `MemoryStorage`.<!--ru-->
 - `delete(id)` of a missing file does nothing.<!--en-->
 - `delete(id)` отсутствующего файла ничего не делает.<!--ru-->
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.<!--en-->
@@ -347,6 +351,16 @@ has no `storage.properties`: `init()` checks it against its files and then write
 стандартный gzip и размеры десятичным текстом остаются прежними. У корня, записанного до 0.3.0, нет<!--ru-->
 `storage.properties`: `init()` сверяет с ним файлы и после этого записывает его.<!--ru-->
 
+A `GzipProxyStorage` that had a `filesizeStorage` before 2.0 can keep it: new sizes are not added to it, and a save<!--en-->
+deletes the size it replaces, so after a rollback the older version finds no stale size there. Remove the setting<!--en-->
+only together with the stored sizes: a rollback would read them again, wrong for every file replaced since. Without<!--en-->
+them `size()` decompresses the files of about 4 MB and more that the older versions saved.<!--en-->
+`GzipProxyStorage`, у которого до 2.0 был `filesizeStorage`, может его сохранить: новые размеры туда не<!--ru-->
+добавляются, а сохранение удаляет размер заменённого файла, поэтому после отката старая версия не найдёт там<!--ru-->
+устаревшего размера. Убирайте настройку только вместе с самими размерами: после отката они прочитались бы снова,<!--ru-->
+неверные для каждого заменённого с тех пор файла. Без них `size()` распаковывает файлы примерно от 4 МБ,<!--ru-->
+сохранённые старыми версиями.<!--ru-->
+
 ## ${en:'Logging', ru:'Логирование'}
 
 ${name} logs through [Nanolog](https://github.com/nanolaba/nanolog): `INFO` when it creates a storage,<!--en-->
@@ -397,6 +411,9 @@ ${en:'JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).', ru:'Нужен 
 
 ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
+
+- ${en:'`GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.', ru:'`GzipProxyStorage.size()` читает размер из конца сохранённого файла, и `filesizeStorage` — ещё по файлу на каждый сохранённый — больше не нужен. Он по-прежнему используется для больших файлов старых версий.'}
+- ${en:'`IStorage.readTail()` reads the end of a file with its size.', ru:'`IStorage.readTail()` читает конец файла вместе с его размером.'}
 
 ${widget:endIf}
 **1.0.0**

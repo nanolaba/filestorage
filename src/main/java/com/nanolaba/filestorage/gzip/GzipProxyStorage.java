@@ -25,15 +25,17 @@ import java.util.zip.GZIPOutputStream;
 /**
  * Keeps the files gzip-compressed in another storage, the {@link #setOriginalStorage original storage}.
  * <p>
- * {@link #size} is the size of the uncompressed file. Finding it means decompressing the whole file, so it can be
- * kept in the optional {@link #setFilesizeStorage filesize storage}: one small file per id with the size as decimal
- * text. {@link #getStorageInfo()} is the one of the original storage, so its total size is the compressed one.
+ * {@link #size} is the size of the uncompressed file, read from the end of the stored one. A large file that a version
+ * before 2.0 saved doesn't have it there, and neither can it be read from an original storage without
+ * {@link IStorage#readTail}: such a file is decompressed to find its size, unless it is kept in the optional
+ * {@link #setFilesizeStorage filesize storage}. {@link #getStorageInfo()} is the one of the original storage, so its
+ * total size is the compressed one.
  */
 public class GzipProxyStorage implements IStorage {
 
     /**
-     * Saving a file and keeping its size are one step for an id, so a kept size is always the size of the stored
-     * version.
+     * Saving a file and keeping or deleting its size are one step for an id, so a kept size is always the size of the
+     * stored version.
      */
     private final IdLocks locks = new IdLocks();
 
@@ -152,10 +154,14 @@ public class GzipProxyStorage implements IStorage {
     }
 
     /**
-     * The storage that keeps the uncompressed size of every file, as decimal text under the same id, so that
-     * {@link #size} doesn't decompress the file each time; optional, {@code null} by default. Over a read-only root it
-     * may be read-only too: then {@code size()} finds a missing size by decompressing and doesn't keep it. This
-     * storage neither initializes nor closes it.
+     * The storage that keeps, as decimal text under the same id, the uncompressed sizes {@link #size} can't read from
+     * the end of the files, so that it doesn't decompress them each time; optional, {@code null} by default. These
+     * are the files of about 4 MB and more saved by versions before 2.0 and all the files of an original storage that
+     * can't {@link IStorage#readTail read the end of a file}. A save deletes the size of the version it replaces, so
+     * an application can go back to an older version, which reads the sizes from here only.
+     * <p>
+     * Over a read-only root it may be read-only too: then {@code size()} finds a missing size by decompressing and
+     * doesn't keep it. This storage neither initializes nor closes it.
      *
      * @param filesizeStorage the storage of the sizes, or {@code null} for none
      */
@@ -208,9 +214,7 @@ public class GzipProxyStorage implements IStorage {
                     filesizeStorage.delete(id);
                 }
                 originalStorage.save(id, gzip);
-                if (filesizeStorage != null) {
-                    keepSize(id, gzip.getBytesRead());
-                }
+                keepSizeUnlessInFile(id, gzip.getBytesRead());
                 return new SaveResult(gzip.getBytesRead(), Sha256.hex(hashed.getMessageDigest()));
             } catch (StorageException e) {
                 closeQuietly(opened, e);
@@ -245,7 +249,7 @@ public class GzipProxyStorage implements IStorage {
                     try {
                         uncompressed[0] = new HashingOutputStream(gzip);
                         writer.writeTo(uncompressed[0]);
-                        gzip.finish();
+                        gzip.finishWithSize();
                     } finally {
                         gzip.end();
                     }
@@ -254,9 +258,7 @@ public class GzipProxyStorage implements IStorage {
                 throw new StorageException("Can't save file", e, id);
             }
             SaveResult result = uncompressed[0].result();
-            if (filesizeStorage != null) {
-                keepSize(id, result.getBytesSaved());
-            }
+            keepSizeUnlessInFile(id, result.getBytesSaved());
             return result;
         });
     }
@@ -269,6 +271,16 @@ public class GzipProxyStorage implements IStorage {
         LevelGzipOutputStream(OutputStream out, int bufferSize, int level) throws IOException {
             super(out, bufferSize);
             def.setLevel(level);
+        }
+
+        /**
+         * Ends the gzip, with its whole size after a lot of data, as {@link GzipCompressingInputStream} does.
+         */
+        void finishWithSize() throws IOException {
+            finish();
+            if (GzipSize.needsMember(def.getBytesWritten())) {
+                out.write(GzipSize.member(def.getBytesRead()));
+            }
         }
 
         /**
@@ -326,9 +338,7 @@ public class GzipProxyStorage implements IStorage {
                         filesizeStorage.delete(id);
                     }
                     original.commit();
-                    if (filesizeStorage != null) {
-                        keepSize(id, result.getBytesSaved());
-                    }
+                    keepSizeUnlessInFile(id, result.getBytesSaved());
                     return null;
                 });
             }
@@ -375,6 +385,14 @@ public class GzipProxyStorage implements IStorage {
         });
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Reads it from the end of the stored file, without checking the file: a damaged one fails when it is read. A file
+     * that doesn't have its size there is decompressed, see {@link #setFilesizeStorage}.
+     *
+     * @throws NullPointerException if {@code id} is {@code null}
+     */
     @Override
     public long size(Long id) throws StorageException {
         try {
@@ -386,6 +404,10 @@ public class GzipProxyStorage implements IStorage {
     }
 
     private long sizeOfExisting(Long id) throws StorageException {
+        Long inFile = sizeInFile(id);
+        if (inFile != null) {
+            return inFile;
+        }
         if (!originalStorage.isExists(id)) {
             return 0L;
         }
@@ -410,6 +432,34 @@ public class GzipProxyStorage implements IStorage {
             keepSize(id, size);
             return size;
         });
+    }
+
+    /**
+     * The size from the end of the stored file, or {@code null} if it doesn't tell it or can't be read alone.
+     */
+    private Long sizeInFile(Long id) throws StorageException {
+        try {
+            return GzipSize.of(originalStorage.readTail(id, GzipSize.TAIL_LENGTH));
+        } catch (UnsupportedOperationException e) {
+            return null;
+        }
+    }
+
+    /**
+     * After a save, keeps the size in the filesize storage, if there is one and {@link #size} needs it.
+     */
+    private void keepSizeUnlessInFile(Long id, long size) throws StorageException {
+        if (filesizeStorage == null) {
+            return;
+        }
+        try {
+            if (sizeInFile(id) != null) {
+                return;
+            }
+        } catch (StorageException e) {
+            LOG.debug(e, "Can't read the end of the saved file {}, its size is kept in the filesize storage", id);
+        }
+        keepSize(id, size);
     }
 
     /**

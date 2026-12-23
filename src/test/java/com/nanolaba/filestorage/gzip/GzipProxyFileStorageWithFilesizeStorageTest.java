@@ -17,6 +17,11 @@ public class GzipProxyFileStorageWithFilesizeStorageTest extends AbstractStorage
     }
 
     @Override
+    protected boolean readsTails() {
+        return false; // the end of the content is known only after decompressing all of it
+    }
+
+    @Override
     protected GzipProxyStorage createStorage(Path dir) throws Exception {
         filesizeStorage = fileStorage(dir.resolve("sizes"));
 

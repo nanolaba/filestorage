@@ -19,7 +19,7 @@ import java.util.Objects;
  * <p>
  * Configure it as a {@link FileStorage}, with the same extension and subdirectory length as the storage that wrote
  * the root. It is also what a {@link com.nanolaba.filestorage.gzip.GzipProxyStorage} wants as its filesize storage over
- * a read-only root: it then finds sizes by decompressing and does not keep them.
+ * a read-only root: it then finds a missing size by decompressing and does not keep it.
  */
 public class ReadOnlyFileStorage extends FileStorage {
 

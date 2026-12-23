@@ -8,6 +8,11 @@ import java.nio.file.Path;
 public class GzipProxyMemoryStorageTest extends AbstractStorageTest<GzipProxyStorage> {
 
     @Override
+    protected boolean readsTails() {
+        return false; // the end of the content is known only after decompressing all of it
+    }
+
+    @Override
     protected GzipProxyStorage createStorage(Path dir) {
         GzipProxyStorage storage = new GzipProxyStorage();
         storage.setOriginalStorage(new MemoryStorage());

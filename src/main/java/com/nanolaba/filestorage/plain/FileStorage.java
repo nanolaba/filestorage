@@ -1,5 +1,6 @@
 package com.nanolaba.filestorage.plain;
 
+import com.nanolaba.filestorage.FileTail;
 import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
@@ -17,6 +18,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -793,6 +795,22 @@ public class FileStorage implements IStorage, AutoCloseable {
             throw new StorageFileNotFoundException(id);
         } catch (IOException e) {
             throw new StorageException("Can't read file for id '" + id + '\'', e, id);
+        }
+    }
+
+    @Override
+    public FileTail readTail(Long id, int maxBytes) throws StorageException {
+        Objects.requireNonNull(id, "id");
+        // One open file, so the size and the bytes are of the same version even if a save replaces the file meanwhile.
+        try (SeekableByteChannel file = Files.newByteChannel(path(id))) {
+            long size = file.size();
+            int length = (int) Math.min(maxBytes, size);
+            file.position(size - length);
+            return new FileTail(size, Channels.newInputStream(file).readNBytes(length));
+        } catch (NoSuchFileException e) {
+            throw new StorageFileNotFoundException(id);
+        } catch (IOException e) {
+            throw new StorageException("Can't read the end of file for id '" + id + '\'', e, id);
         }
     }
 

@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Compressed files with their sizes kept, as the README shows it.
+ * Compressed files, as the README shows them.
  */
 class GzipExample {
 
@@ -35,14 +35,8 @@ class GzipExample {
             files.setDatafileExtension("gz");
             files.init();
 
-            FileStorage sizes = new FileStorage();           // <root>/filesizes/7.size
-            sizes.setRootDirectory(root.resolve("filesizes").toString());
-            sizes.setDatafileExtension("size");
-            sizes.init();
-
             GzipProxyStorage storage = new GzipProxyStorage();
             storage.setOriginalStorage(files);
-            storage.setFilesizeStorage(sizes);               // optional: size() without decompressing
             storage.setCompressionLevel(Deflater.BEST_SPEED);
             storage.init();
 
@@ -53,7 +47,6 @@ class GzipExample {
 
             assertEquals(19000L, size);
             assertTrue(stored < size / 10, "stored " + stored);
-            assertEquals("19000", Files.readString(root.resolve("filesizes").resolve("7.size")));
             try (InputStream in = new GZIPInputStream(Files.newInputStream(root.resolve("7.gz")))) {
                 assertArrayEquals(Files.readAllBytes(report), in.readAllBytes(), "a standard gzip file");
             }
