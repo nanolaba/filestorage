@@ -26,7 +26,8 @@ import java.util.zip.Deflater;
  * <p>
  * Each {@code .gz} file appears whole or not at all, and the original is deleted only after it: a conversion that
  * stopped half way is finished by running it again. Run it while nothing writes to the storage: a file saved again
- * while it is converted is kept, and the conversion stops with an error.
+ * while it is converted is kept, and the conversion stops with an error. To move the files while the application
+ * works, use a {@link com.nanolaba.filestorage.fallback.FallbackStorage}.
  */
 public class PlainToGzipConverter {
 

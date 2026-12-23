@@ -1,6 +1,7 @@
 package com.nanolaba.filestorage.examples;
 
 import com.nanolaba.filestorage.IStorage;
+import com.nanolaba.filestorage.fallback.FallbackStorage;
 import com.nanolaba.filestorage.gzip.GzipProxyStorage;
 import com.nanolaba.filestorage.plain.FileStorage;
 import com.nanolaba.filestorage.plain.ReadOnlyFileStorage;
@@ -86,6 +87,36 @@ class MaintenanceExample {
         assertEquals("written by another application", text);
         assertThrows(UnsupportedOperationException.class, () -> storage.delete(3L));
         assertTrue(storage.isExists(3L));
+    }
+
+    @Test
+    void theFilesMoveWhileTheApplicationWorks() throws Exception {
+        FileStorage plain = plain();
+        plain.save(5L, input("saved before"));
+        Path newRoot = root.resolve("gzip");
+
+        // nrg:begin:migrate
+        FileStorage files = new FileStorage();
+        files.setRootDirectory(newRoot.toString());  // a directory of its own
+        files.setDatafileExtension("gz");
+        files.init();
+        GzipProxyStorage gzip = new GzipProxyStorage();
+        gzip.setOriginalStorage(files);
+        gzip.init();
+
+        FallbackStorage storage = new FallbackStorage();
+        storage.setPrimary(gzip);                    // every save goes here
+        storage.setPrevious(plain);                  // read until its files have moved
+        storage.init();                              // the application uses this storage from now on
+
+        long moved = storage.migrate();              // in a background thread, while the application works
+        // nrg:end:migrate
+
+        assertEquals(1L, moved);
+        assertFalse(plain.isExists(5L));
+        try (InputStream in = gzip.readAsStream(5L)) {
+            assertEquals("saved before", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
     }
 
     @Test

@@ -44,8 +44,8 @@ ${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержан
 
 ## ${en:'Why FileStorage', ru:'Зачем нужен FileStorage'}
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `RecordStorage` packs tiny values into a few files, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
-- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `RecordStorage` складывает крошечные значения в несколько файлов, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `RecordStorage` packs tiny values into a few files, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
+- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `RecordStorage` складывает крошечные значения в несколько файлов, `FallbackStorage` переводит работающее приложение с одного хранилища на другое, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.<!--en-->
 - **Сохранение — всё или ничего.** Файл пишется под временным именем рядом с целевым и переименовывается поверх него: читатель никогда не видит недописанный файл, а неудачное сохранение оставляет прежнюю версию. С `syncOnSave` (по умолчанию) данные оказываются на диске до переименования, поэтому и отключение питания не оставит под этим именем пустой файл.<!--ru-->
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.<!--en-->
@@ -284,7 +284,7 @@ ${widget:import(path='${examples}/MaintenanceExample.java', region='cleanup', wr
 | ${en:'Reading a damaged record of a `RecordStorage`', ru:'Чтение повреждённой записи `RecordStorage`'} | `StorageFileDamagedException` |
 | ${en:'Any other failure, such as an I/O error', ru:'Любая другая ошибка, например ввода-вывода'} | `StorageException` |
 | ${en:'A method the storage does not support, such as `save` of a `ReadOnlyFileStorage`', ru:'Метод, который хранилище не поддерживает, например `save` у `ReadOnlyFileStorage`'} | `UnsupportedOperationException` |
-| ${en:'A `FileStorage` or `RecordStorage` used before `init()`', ru:'`FileStorage` или `RecordStorage` используется до `init()`'} | `IllegalStateException` |
+| ${en:'A `FileStorage`, `RecordStorage` or `FallbackStorage` used before `init()`', ru:'`FileStorage`, `RecordStorage` или `FallbackStorage` используется до `init()`'} | `IllegalStateException` |
 
 `StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)<!--en-->
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.<!--en-->
@@ -365,7 +365,39 @@ public FileStorage attachments(@Value("\${attachments.root}") String root) {
 `FileStorage` реализует `AutoCloseable`, и Spring сам закрывает такой бин вместе с контекстом, поэтому<!--ru-->
 `destroy-method` не нужен.<!--ru-->
 
+## ${en:'Moving a running application to another storage', ru:'Перевод работающего приложения на другое хранилище'}
+
+A `FallbackStorage` stands over the new storage and the old one, so the files move while the application works:<!--en-->
+from plain files to gzip, to another directory or volume, or to a storage of another kind.<!--en-->
+`FallbackStorage` стоит над новым и старым хранилищами, поэтому файлы переезжают, пока приложение работает:<!--ru-->
+с обычных файлов на gzip, в другой каталог, на другой том или в хранилище другого вида.<!--ru-->
+
+${widget:import(path='${examples}/MaintenanceExample.java', region='migrate', wrap='true')}
+
+A save goes to `primary` and deletes the old version from `previous`; a file is read from `primary`, or from<!--en-->
+`previous` while it has not moved. `migrate()` copies each file, reads the copy back, compares its SHA-256 and only<!--en-->
+then deletes the original. When it returns normally, the application can use `primary` alone, and the old directory<!--en-->
+can be deleted, if nothing else is kept in it.<!--en-->
+Сохранение идёт в `primary` и удаляет старую версию из `previous`; файл читается из `primary`, а пока он не<!--ru-->
+переехал — из `previous`. `migrate()` копирует каждый файл, перечитывает копию, сверяет её SHA-256 и только потом<!--ru-->
+удаляет оригинал. Когда метод завершился без ошибки, приложение может работать с одним `primary`, а старый каталог<!--ru-->
+можно удалить, если в нём не лежит ничего другого.<!--ru-->
+
+- A file that cannot be moved, say a damaged one, stays in `previous` and is still read there; the others move, and `migrate()` throws a `StorageException` at the end. After 100 failures in a row it stops at once: the disk is full or gone. An interrupt of its thread stops it between two files. Run it again to move the rest.<!--en-->
+- Файл, который не удалось перенести, например повреждённый, остаётся в `previous` и по-прежнему читается оттуда; остальные переезжают, а в конце `migrate()` бросает `StorageException`. После 100 ошибок подряд он останавливается сразу: диск полон или пропал. Прерывание его потока останавливает его между двумя файлами. Чтобы перенести остальное, запустите его снова.<!--ru-->
+- While the files move, only one instance in one process may change them: a change and a move of one file wait for each other inside the instance. Other processes that only read need a `FallbackStorage` over the same two storages.<!--en-->
+- Пока файлы переезжают, менять их может только один экземпляр в одном процессе: изменение и перенос одного файла ждут друг друга внутри экземпляра. Другим процессам, которые только читают, нужен свой `FallbackStorage` над теми же двумя хранилищами.<!--ru-->
+- The new storage needs a directory of its own. `init()` refuses two storages of one root, also under a `GzipProxyStorage`: every saved file would be deleted as its own old version. It cannot tell for storages of your own.<!--en-->
+- Новому хранилищу нужен отдельный каталог. `init()` отказывается от двух хранилищ с одним корнем, в том числе под `GzipProxyStorage`: каждый сохранённый файл удалялся бы как собственная старая версия. Для ваших собственных реализаций он этого проверить не может.<!--ru-->
+- Leave `syncOnSave` of the new storage on: the original is deleted as soon as the copy is saved and checked.<!--en-->
+- Не выключайте `syncOnSave` у нового хранилища: оригинал удаляется сразу после того, как копия сохранена и проверена.<!--ru-->
+- `getStorageInfo()` adds up both storages. In the statistics by day a moved file counts as removed and added on the day of the move, and the history of the old storage stays with it; `PlainToGzipConverter` keeps the days.<!--en-->
+- `getStorageInfo()` складывает оба хранилища. В статистике по дням переехавший файл считается удалённым и добавленным в день переезда, а история старого хранилища остаётся с ним; `PlainToGzipConverter` дни сохраняет.<!--ru-->
+
 ## ${en:'Moving a storage to gzip', ru:'Перевод хранилища на gzip'}
+
+In place, while nothing writes to the storage; to do it without stopping the application, see the section above.<!--en-->
+На месте, пока в хранилище никто не пишет; как сделать это без остановки приложения, описано в разделе выше.<!--ru-->
 
 `PlainToGzipConverter` gzips every `.dt` file of a root into a `.gz` file next to it and deletes the<!--en-->
 original; then the root is read by a `GzipProxyStorage` over a `FileStorage` with the extension `gz`:<!--en-->
@@ -454,6 +486,7 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
 - ${en:'`GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.', ru:'`GzipProxyStorage.size()` читает размер из конца сохранённого файла, и `filesizeStorage` — ещё по файлу на каждый сохранённый — больше не нужен. Он по-прежнему используется для больших файлов старых версий.'}
+- ${en:'`FallbackStorage` moves a running application from one storage to another: it saves to the new one, reads both, and `migrate()` moves the files.', ru:'`FallbackStorage` переводит работающее приложение с одного хранилища на другое: сохраняет в новое, читает из обоих, а `migrate()` переносит файлы.'}
 - ${en:'`RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.', ru:'`RecordStorage` хранит крошечные значения, например хеши, записями в нескольких больших файлах, а не по файлу на каждое.'}
 - ${en:'`IStorage.readTail()` reads the end of a file with its size.', ru:'`IStorage.readTail()` читает конец файла вместе с его размером.'}
 

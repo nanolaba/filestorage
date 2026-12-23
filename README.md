@@ -43,18 +43,19 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 - 8 [Durability](#durability)
 - 9 [Statistics](#statistics)
 - 10 [Spring](#spring)
-- 11 [Moving a storage to gzip](#moving-a-storage-to-gzip)
-- 12 [Compatibility of the format](#compatibility-of-the-format)
-- 13 [Logging](#logging)
-- 14 [Thread safety](#thread-safety)
-- 15 [Building from source](#building-from-source)
-- 16 [Changelog](#changelog)
-- 17 [License](#license)
+- 11 [Moving a running application to another storage](#moving-a-running-application-to-another-storage)
+- 12 [Moving a storage to gzip](#moving-a-storage-to-gzip)
+- 13 [Compatibility of the format](#compatibility-of-the-format)
+- 14 [Logging](#logging)
+- 15 [Thread safety](#thread-safety)
+- 16 [Building from source](#building-from-source)
+- 17 [Changelog](#changelog)
+- 18 [License](#license)
 
 
 ## Why FileStorage
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `RecordStorage` packs tiny values into a few files, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `RecordStorage` packs tiny values into a few files, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.
 - **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.
@@ -333,7 +334,7 @@ for (Long id : orphans) {
 | Reading a damaged record of a `RecordStorage` | `StorageFileDamagedException` |
 | Any other failure, such as an I/O error | `StorageException` |
 | A method the storage does not support, such as `save` of a `ReadOnlyFileStorage` | `UnsupportedOperationException` |
-| A `FileStorage` or `RecordStorage` used before `init()` | `IllegalStateException` |
+| A `FileStorage`, `RecordStorage` or `FallbackStorage` used before `init()` | `IllegalStateException` |
 
 `StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.
@@ -415,7 +416,42 @@ public FileStorage attachments(@Value("${attachments.root}") String root) {
 `FileStorage` is `AutoCloseable`, and Spring closes such a bean with its context by itself, so no
 `destroy-method` is needed.
 
+## Moving a running application to another storage
+
+A `FallbackStorage` stands over the new storage and the old one, so the files move while the application works:
+from plain files to gzip, to another directory or volume, or to a storage of another kind.
+
+```java
+FileStorage files = new FileStorage();
+files.setRootDirectory(newRoot.toString());  // a directory of its own
+files.setDatafileExtension("gz");
+files.init();
+GzipProxyStorage gzip = new GzipProxyStorage();
+gzip.setOriginalStorage(files);
+gzip.init();
+
+FallbackStorage storage = new FallbackStorage();
+storage.setPrimary(gzip);                    // every save goes here
+storage.setPrevious(plain);                  // read until its files have moved
+storage.init();                              // the application uses this storage from now on
+
+long moved = storage.migrate();              // in a background thread, while the application works
+```
+
+A save goes to `primary` and deletes the old version from `previous`; a file is read from `primary`, or from
+`previous` while it has not moved. `migrate()` copies each file, reads the copy back, compares its SHA-256 and only
+then deletes the original. When it returns normally, the application can use `primary` alone, and the old directory
+can be deleted, if nothing else is kept in it.
+
+- A file that cannot be moved, say a damaged one, stays in `previous` and is still read there; the others move, and `migrate()` throws a `StorageException` at the end. After 100 failures in a row it stops at once: the disk is full or gone. An interrupt of its thread stops it between two files. Run it again to move the rest.
+- While the files move, only one instance in one process may change them: a change and a move of one file wait for each other inside the instance. Other processes that only read need a `FallbackStorage` over the same two storages.
+- The new storage needs a directory of its own. `init()` refuses two storages of one root, also under a `GzipProxyStorage`: every saved file would be deleted as its own old version. It cannot tell for storages of your own.
+- Leave `syncOnSave` of the new storage on: the original is deleted as soon as the copy is saved and checked.
+- `getStorageInfo()` adds up both storages. In the statistics by day a moved file counts as removed and added on the day of the move, and the history of the old storage stays with it; `PlainToGzipConverter` keeps the days.
+
 ## Moving a storage to gzip
+
+In place, while nothing writes to the storage; to do it without stopping the application, see the section above.
 
 `PlainToGzipConverter` gzips every `.dt` file of a root into a `.gz` file next to it and deletes the
 original; then the root is read by a `GzipProxyStorage` over a `FileStorage` with the extension `gz`:
@@ -490,6 +526,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 **2.0-SNAPSHOT** (in development)
 
 - `GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.
+- `FallbackStorage` moves a running application from one storage to another: it saves to the new one, reads both, and `migrate()` moves the files.
 - `RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.
 - `IStorage.readTail()` reads the end of a file with its size.
 
