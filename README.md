@@ -191,7 +191,7 @@ long stored = files.size(7L);                    // the size on disk
 | `bufferSize` | `65536` | The buffer of the compression, and the sample that decides whether a file is compressible. |
 
 - `size()` is the size before compression; `getStorageInfo()` is that of the original storage, so its totals are compressed bytes.
-- The size is in the stored file itself: a gzip ends with the size of its content modulo 2^32, and a file of 4,000,000 bytes or more also ends with an empty gzip member of 34 bytes that holds the whole size. `size()` reads it there without checking the file; `zcat` and older versions skip the member.
+- The size is in the stored file itself: a gzip ends with the size of its content modulo 2^32, and a file of 4,000,000 bytes or more also ends with an empty gzip member of 34 bytes that holds the whole size. `size()` reads it there without checking the file, so it can be wrong for a `.gz` of several members that another tool put into the storage; `zcat` and older versions skip the member.
 - With a `filesizeStorage`, a save deletes the old size before it replaces the file, so a kept size always belongs to the stored version, even after a killed process.
 - A failure of the input surfaces inside the save of the original storage, which then keeps the previous version: a truncated gzip is never stored.
 - `write()` compresses with the JDK `GZIPOutputStream` and does not skip incompressible content.

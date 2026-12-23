@@ -390,6 +390,11 @@ public class GzipProxyStorage implements IStorage {
      * <p>
      * Reads it from the end of the stored file, without checking the file: a damaged one fails when it is read. A file
      * that doesn't have its size there is decompressed, see {@link #setFilesizeStorage}.
+     * <p>
+     * The end is right for every file saved through this class or converted by
+     * {@link com.nanolaba.filestorage.util.PlainToGzipConverter}, whatever its content. A gzip of several members that
+     * another tool put into the original storage ends with the size of its last member, which is noticed only when it
+     * is far too small for the file: don't rely on this method for files the application doesn't write itself.
      *
      * @throws NullPointerException if {@code id} is {@code null}
      */
