@@ -40,6 +40,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
@@ -109,6 +110,11 @@ public class FileStorage implements IStorage, AutoCloseable {
     private boolean createRootDirectory = true;
     private boolean trackStatistics;
     private Clock clock = Clock.systemUTC();
+
+    /**
+     * The clock that dates the files; a test gives one that stands still.
+     */
+    Supplier<Instant> systemClock = Instant::now;
     private ZoneId statisticsZone = ZoneId.systemDefault();
     private Duration statisticsFlushInterval = Duration.ofSeconds(5);
     private LocalTime rebuildTime = LocalTime.of(3, 0);
@@ -409,6 +415,7 @@ public class FileStorage implements IStorage, AutoCloseable {
     private void walk(FileStorageInfo info, Path root, BooleanSupplier stop) throws StorageException {
         String suffix = '.' + datafileExtension;
         LocalDate creationDay = LocalDate.ofInstant(info.getCreated(), statisticsZone); // as known before the walk
+        awaitNextInstant();
         Instant walkStart = info.beginRebuild();
         // The time of the file system, which dates the temporary files, not the clock of the statistics: one set
         // ahead would take the files of saves under way for abandoned ones.
@@ -463,6 +470,18 @@ public class FileStorage implements IStorage, AutoCloseable {
                 info.abortRebuild();
             }
         }
+    }
+
+    /**
+     * Waits until the clock moves on. That of Windows does so in steps of up to 16 ms, so a file saved right before the
+     * walk could have the time of its start and pass for one saved during it, which the walk leaves to the counters.
+     */
+    private void awaitNextInstant() {
+        Instant called = systemClock.get();
+        Instant now;
+        do {
+            now = systemClock.get();
+        } while (now.equals(called));
     }
 
     /**

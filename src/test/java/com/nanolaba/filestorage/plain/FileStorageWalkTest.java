@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -244,6 +245,24 @@ class FileStorageWalkTest {
         assertEquals(2L, storage.getStorageInfo().getTotalSize());
         List<DayInfo> days = storage.getStorageInfo().getDays(yesterday, today);
         assertEquals(List.of(1L, 0L), days.stream().map(DayInfo::addedFiles).collect(Collectors.toList()));
+    }
+
+    /**
+     * The clock of Windows moves in steps of up to 16 ms: a file saved right before the walk would have the time of its
+     * start and be left to the counters, which counted it before the walk began.
+     */
+    @Test
+    void theWalkBeginsLaterThanTheFilesSavedBeforeIt() throws Exception {
+        List<Instant> times = new ArrayList<>(List.of(NOON, NOON, NOON, NOON.plusMillis(16), NOON.plusSeconds(1)));
+        write("1.dt", "1", NOON);
+        try (FileStorage storage = FileStorageStatisticsTest.tracked(tempDir, Clock.systemUTC())) {
+            storage.systemClock = () -> times.remove(0);
+
+            storage.rebuild();
+
+            assertEquals(List.of(NOON.plusSeconds(1)), times, "it waited for the next step of the clock and no longer");
+            assertEquals(1L, storage.getStorageInfo().getFileCount());
+        }
     }
 
     @Test

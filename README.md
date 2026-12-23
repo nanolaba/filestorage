@@ -526,6 +526,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 **2.0-SNAPSHOT** (in development)
 
 - `GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.
+- Fixed: on Windows `rebuild()` could leave out files saved within 16 ms before it, until the next recount.
 - `FallbackStorage` moves a running application from one storage to another: it saves to the new one, reads both, and `migrate()` moves the files.
 - `RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.
 - `IStorage.readTail()` reads the end of a file with its size.

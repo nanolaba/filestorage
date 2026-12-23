@@ -486,6 +486,7 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
 - ${en:'`GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.', ru:'`GzipProxyStorage.size()` читает размер из конца сохранённого файла, и `filesizeStorage` — ещё по файлу на каждый сохранённый — больше не нужен. Он по-прежнему используется для больших файлов старых версий.'}
+- ${en:'Fixed: on Windows `rebuild()` could leave out files saved within 16 ms before it, until the next recount.', ru:'Исправлено: в Windows `rebuild()` мог не посчитать файлы, сохранённые не раньше чем за 16 мс до него, до следующего пересчёта.'}
 - ${en:'`FallbackStorage` moves a running application from one storage to another: it saves to the new one, reads both, and `migrate()` moves the files.', ru:'`FallbackStorage` переводит работающее приложение с одного хранилища на другое: сохраняет в новое, читает из обоих, а `migrate()` переносит файлы.'}
 - ${en:'`RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.', ru:'`RecordStorage` хранит крошечные значения, например хеши, записями в нескольких больших файлах, а не по файлу на каждое.'}
 - ${en:'`IStorage.readTail()` reads the end of a file with its size.', ru:'`IStorage.readTail()` читает конец файла вместе с его размером.'}
