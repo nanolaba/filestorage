@@ -8,6 +8,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -161,6 +162,66 @@ public class GzipCompressingInputStreamTest {
 
         IOException e = assertThrows(IOException.class, () -> readAll(in, 64 * KB));
         assertEquals("connection reset", e.getMessage());
+    }
+
+    /**
+     * Random bytes are only stored, in blocks as long as what the deflater gets at once: that must not depend on how the
+     * source gives them.
+     */
+    @Test
+    void equalFilesGiveEqualGzipsHoweverTheyAreRead() throws Exception {
+        byte[] input = new PseudoRandomInputStream(300 * KB, 7).readAllBytes();
+        byte[] expected = readAll(skipping(input), 64 * KB);
+
+        for (int most : new int[]{1, 1000, 8 * KB - 1}) {
+            InputStream portions = new FilterInputStream(new ByteArrayInputStream(input)) {
+                @Override
+                public int read(byte[] b, int off, int len) throws IOException {
+                    return super.read(b, off, Math.min(len, most));
+                }
+            };
+
+            assertArrayEquals(expected, readAll(new GzipCompressingInputStream(portions, Deflater.DEFAULT_COMPRESSION,
+                    8 * KB, true), 64 * KB));
+        }
+    }
+
+    /**
+     * A reader that tries again after a failure must not get a gzip without the bytes read before it.
+     */
+    @Test
+    void nothingIsLostWhenTheSourceFailsOnce() throws Exception {
+        byte[] input = compressibleText(20 * KB, 3);
+        InputStream flaky = new FilterInputStream(new ByteArrayInputStream(input)) {
+            private int reads;
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                if (++reads % 3 == 0) {
+                    throw new IOException("try again");
+                }
+                return super.read(b, off, Math.min(len, 1000));
+            }
+        };
+        InputStream in = new GzipCompressingInputStream(flaky, Deflater.DEFAULT_COMPRESSION, 8 * KB);
+        ByteArrayOutputStream gzip = new ByteArrayOutputStream();
+        int failures = 0;
+        while (true) {
+            int b;
+            try {
+                b = in.read();
+            } catch (IOException e) {
+                failures++;
+                continue;
+            }
+            if (b == -1) {
+                break;
+            }
+            gzip.write(b);
+        }
+
+        assertTrue(failures > 5, "failed " + failures + " times");
+        assertArrayEquals(input, gunzip(gzip.toByteArray()));
     }
 
     @Test

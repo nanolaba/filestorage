@@ -9,11 +9,8 @@ import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileDamagedException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
-import com.nanolaba.filestorage.util.DayChanges;
-import com.nanolaba.filestorage.util.DayHistory;
 import com.nanolaba.filestorage.util.IdLocks;
 import com.nanolaba.filestorage.util.Sha256;
-import com.nanolaba.logging.LOG;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
@@ -23,18 +20,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.channels.Channels;
-import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileChannel;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -43,7 +36,6 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.LockSupport;
-import java.util.regex.Pattern;
 
 /**
  * Keeps tiny files, of up to 27 bytes by default, as records of a fixed size in a few large files: a million of them
@@ -81,16 +73,7 @@ public class RecordStorage implements IStorage {
 
     private static final int READ_ATTEMPTS = 10;
 
-    /**
-     * What the storages of this package name after ids: a directory of digits, or a file with any extension.
-     */
-    private static final Pattern FILE_OF_A_STORAGE = Pattern.compile("-?\\d+(\\..*)?");
-
-    /**
-     * Whether the storage runs on Windows, which can't open a directory to force it; a field, so that the tests take
-     * both ways on every system.
-     */
-    boolean windows = File.separatorChar == '\\';
+    DirectorySync directorySync = new DirectorySync();
 
     private String rootDirectory;
     private int recordSize = 32;
@@ -102,7 +85,6 @@ public class RecordStorage implements IStorage {
      * A failed change puts the previous record back: under the lock of the id, or it would undo another change.
      */
     private final IdLocks locks = new IdLocks();
-    private volatile boolean directorySyncFailed;
     private volatile Opened opened;
 
     /**
@@ -252,21 +234,7 @@ public class RecordStorage implements IStorage {
      *                          another storage or records of another format, or its format can't be read or kept
      */
     public void init() throws StorageException {
-        if (rootDirectory == null) {
-            throw new StorageException("The root directory is not set", null);
-        }
-        Path root = Paths.get(rootDirectory).toAbsolutePath();
-        if (!Files.isDirectory(root)) {
-            if (!createRootDirectory) {
-                throw new StorageException("The root directory of the storage does not exist: " + root, null);
-            }
-            LOG.info("Creating a new storage in {}", root);
-            try {
-                Files.createDirectories(root);
-            } catch (IOException e) {
-                throw new StorageException("Can't create the root directory of the storage " + root, e, null);
-            }
-        }
+        Path root = StorageRoot.open(rootDirectory, createRootDirectory);
         RecordFormat format = new RecordFormat(recordSize, recordsPerFile);
         try {
             checkFormat(root, format);
@@ -277,14 +245,8 @@ public class RecordStorage implements IStorage {
     }
 
     private void checkFormat(Path root, RecordFormat format) throws IOException, StorageException {
-        // Before the format is read: a process that opens the same new root keeps the format first, then saves.
-        String file = fileOfAStorage(root);
-        Properties kept = StorageLayout.load(root);
+        Properties kept = StorageRoot.format(root);
         if (kept == null) {
-            if (file != null) {
-                throw new StorageException("The directory " + root + " holds files of another storage, like " + file
-                        + ", and no " + StorageLayout.FILENAME, null);
-            }
             keepFormat(root, format);
             return;
         }
@@ -302,21 +264,6 @@ public class RecordStorage implements IStorage {
     }
 
     /**
-     * The name of a data file or of a directory of digits in the root, or {@code null} if it has none.
-     */
-    private static String fileOfAStorage(Path root) throws IOException {
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(root)) {
-            for (Path entry : entries) {
-                String name = entry.getFileName().toString();
-                if (FILE_OF_A_STORAGE.matcher(name).matches()) {
-                    return name;
-                }
-            }
-        }
-        return null;
-    }
-
-    /**
      * Also without {@link #setSyncOnSave sync on save}: the records can't be read if the format is lost.
      */
     private void keepFormat(Path root, RecordFormat format) throws IOException {
@@ -327,7 +274,7 @@ public class RecordStorage implements IStorage {
         try (RandomAccessFile file = new RandomAccessFile(root.resolve(StorageLayout.FILENAME).toFile(), "rw")) {
             forceFile(file);
         }
-        forceRoot(root);
+        directorySync.force(root);
     }
 
     private Opened opened() {
@@ -343,34 +290,6 @@ public class RecordStorage implements IStorage {
      */
     void forceFile(RandomAccessFile file) throws IOException {
         file.getFD().sync();
-    }
-
-    /**
-     * Opens a directory to force it; a method of its own, since Windows can't do it.
-     */
-    FileChannel openDirectory(Path directory) throws IOException {
-        return FileChannel.open(directory, StandardOpenOption.READ);
-    }
-
-    /**
-     * Forces the names of the files in the root. The change is on the disk by then, so a failure is only logged, once.
-     */
-    private void forceRoot(Path root) {
-        if (windows || directorySyncFailed) {
-            return;
-        }
-        try (FileChannel directory = openDirectory(root)) {
-            directory.force(true);
-        } catch (ClosedByInterruptException e) {
-            // Not a failure of the disk: again, and the interrupt is left to the caller.
-            Thread.interrupted();
-            forceRoot(root);
-            Thread.currentThread().interrupt();
-        } catch (IOException | RuntimeException e) {
-            directorySyncFailed = true;
-            LOG.warn(e, "Can't write the directory of the storage {} to the disk; a file saved just before a power "
-                    + "loss may be lost", root);
-        }
     }
 
     /**
@@ -511,7 +430,7 @@ public class RecordStorage implements IStorage {
         Long number = storage.format().fileNumber(id);
         // After the root is forced, not before: another thread that saves to the same file must not return earlier.
         if (syncOnSave && !storage.forcedFiles().contains(number)) {
-            forceRoot(storage.root());
+            directorySync.force(storage.root());
             storage.forcedFiles().add(number);
         }
     }
@@ -698,19 +617,16 @@ public class RecordStorage implements IStorage {
         return new Info(opened().root());
     }
 
-    private final class Info implements IStorageInfo {
-
-        private final Path root;
+    private final class Info extends CountedInfo {
 
         Info(Path root) {
-            this.root = root;
+            super(root);
         }
 
         /**
-         * All files as the opening balance of a history without days; a damaged file has no size.
+         * The number of files and their size; a damaged file has none.
          */
-        private DayHistory count() throws StorageException {
-            DayHistory history = new DayHistory(getCreated(), null, getZone());
+        private long[] count() throws StorageException {
             long[] counted = new long[2];
             RecordFormat format = opened().format();
             forEachRecord((id, record) -> {
@@ -718,42 +634,23 @@ public class RecordStorage implements IStorage {
                 counted[0]++;
                 counted[1] += content == null ? 0 : content.length;
             });
-            history.setOpening(counted[0], counted[1]);
-            return history;
+            return counted;
         }
 
         @Override
         public long getFileCount() throws StorageException {
-            return count().openingFiles();
+            return count()[0];
         }
 
         @Override
         public long getTotalSize() throws StorageException {
-            return count().openingBytes();
-        }
-
-        @Override
-        public Instant getCreated() throws StorageException {
-            try {
-                return Files.getLastModifiedTime(root.resolve(StorageLayout.FILENAME)).toInstant();
-            } catch (IOException e) {
-                throw new StorageException("Can't read when the storage in " + root + " was created", e, null);
-            }
-        }
-
-        @Override
-        public Instant getLastRebuild() {
-            return null;
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneId.systemDefault();
+            return count()[1];
         }
 
         @Override
         public List<DayInfo> getDays(LocalDate from, LocalDate to) throws StorageException {
-            return count().days(from, to, LocalDate.now(), new DayChanges());
+            long[] counted = count();
+            return days(from, to, counted[0], counted[1]);
         }
     }
 }

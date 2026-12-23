@@ -123,7 +123,7 @@ class RecordStorageSettingsTest {
         try (MemoryLogger memory = MemoryLogger.capture()) {
             opened(root);
             opened(root);
-            entries = memory.getEntries(RecordStorage.class);
+            entries = memory.getEntries();
         }
 
         assertEquals(1, entries.size(), entries.toString());

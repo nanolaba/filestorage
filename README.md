@@ -15,8 +15,8 @@
 
 **FileStorage** is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,
 `IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed or
-encrypted over either; or, for tiny values, as records of a few large files. It is made for the attachments of an
-application whose database refers to them by id: a save never leaves a half-written file,
+encrypted over either; with equal files stored once; or, for tiny values, as records of a few large files. It is made
+for the attachments of an application whose database refers to them by id: a save never leaves a half-written file,
 a staged save follows a database transaction, every save reports
 the SHA-256 of its content, and the storage can keep statistics by day of what it holds.
 
@@ -36,6 +36,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 	- 4.4 [EncryptedProxyStorage](#encryptedproxystorage)
 	- 4.5 [ReadOnlyFileStorage](#readonlyfilestorage)
 	- 4.6 [RecordStorage](#recordstorage)
+	- 4.7 [DeduplicatingStorage](#deduplicatingstorage)
 - 5 [Saving](#saving)
 	- 5.1 [Content the application produces: write](#content-the-application-produces-write)
 	- 5.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
@@ -56,7 +57,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 
 ## Why FileStorage
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `DeduplicatingStorage` stores equal files once, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.
 - **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.
@@ -316,6 +317,59 @@ try (InputStream in = hashes.readAsStream(1234567L)) {
 - It also fits as the `filesizeStorage` of a `GzipProxyStorage`. Copy the sizes that a `FileStorage` keeps there into it with `forEachId()` and delete the old directory: an application that went back to it would read the old sizes of files replaced since.
 - `getStorageInfo()` counts the records on every call; there is no history by day.
 
+### DeduplicatingStorage
+
+Stores equal files once: a content is kept under its SHA-256, and an id only refers to it. For files that come again and again, such as a form or a scan attached to many letters:
+
+```java
+DeduplicatingStorage storage = new DeduplicatingStorage();
+storage.setRootDirectory(root.toString());
+storage.init();
+
+storage.save(1L, form());
+storage.save(2L, form());                    // the same content: only a reference is added
+
+DeduplicatingStorageInfo info = storage.getStorageInfo();
+long files = info.getReferencedSize();       // 2000 bytes, both files
+long stored = info.getTotalSize();           // 1000 bytes, their content once
+
+storage.rebuild();                           // every night: deletes contents without a file
+```
+
+```
+<root>/
+├── contents/ab/cd/abcd….dt    the content with this SHA-256
+├── references/                the hash and the size for every id, in records of 128 bytes
+└── storage.properties
+```
+
+It pays only if there are enough copies. Measure it on the storage you have:
+
+```java
+MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+Set<String> contents = new HashSet<>();
+long[] repeated = new long[1];
+storage.forEachId(id -> {
+    storage.read(id, new DigestOutputStream(OutputStream.nullOutputStream(), sha256));
+    if (!contents.add(HexFormat.of().formatHex(sha256.digest()))) {
+        repeated[0] += storage.size(id);     // the bytes a DeduplicatingStorage would save
+    }
+});
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `rootDirectory` | | The root of the storage, a directory of its own; required. |
+| `createRootDirectory` | `true` | Whether `init()` creates a missing root. |
+| `references` | | Another storage for the references, for instance a `FileStorage` if the ids are far apart. Without it they are a `RecordStorage` inside the root. |
+| `syncOnSave` | `true` | Whether a save returns only once the content and then its reference are on the disk. |
+
+- **Call `rebuild()` regularly**, say every night: a delete or a replace changes the reference only, and `rebuild()` deletes the contents that no file refers to any more. It works while files are saved, and spares what was saved within the last day.
+- **The references are data.** Without them nobody knows which file a content is. Back them up before the contents, and not while `rebuild()` runs. If they are lost, restore them before the next `rebuild()`, which would take the contents for garbage. It deletes nothing if a reference can't be read or if there are no files at all.
+- One damaged content damages all files that refer to it. A content that is missing or has another size throws `StorageFileDamagedException`, and saving the same file again repairs it.
+- A `GzipProxyStorage` works over it, with the same level for all files: equal files give equal `.gz` files, except between `save()` and `write()`, and possibly after an update of the JDK. An `EncryptedProxyStorage` over it finds no copies, since a file is encrypted in another way every time.
+- Several processes may read a root, but only one instance in one process may write to it. Versions before 2.0 do not have this storage.
+
 ## Saving
 
 `save(id, in)` replaces the file with this id and closes the input, whether it succeeds or not; if it
@@ -365,9 +419,9 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 
 ## Reading, listing and deleting
 
-- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.
+- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage` and an `EncryptedProxyStorage` over one of them implement it.
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.
 - `delete(id)` of a missing file does nothing.
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.
 
@@ -390,10 +444,11 @@ for (Long id : orphans) {
 | A `null` id | `NullPointerException` |
 | Reading a file that is not there | `StorageFileNotFoundException` |
 | Reading a damaged record of a `RecordStorage` | `StorageFileDamagedException` |
+| Reading a file of a `DeduplicatingStorage` whose content is missing or has another size | `StorageFileDamagedException` |
 | Reading a file of an `EncryptedProxyStorage` that was changed on the disk | `StorageFileDamagedException`, or an `IOException` of the stream |
 | Any other failure, such as an I/O error | `StorageException` |
 | A method the storage does not support, such as `save` of a `ReadOnlyFileStorage` | `UnsupportedOperationException` |
-| A `FileStorage`, `RecordStorage`, `FallbackStorage` or `EncryptedProxyStorage` used before `init()` | `IllegalStateException` |
+| Any storage but `MemoryStorage` and `GzipProxyStorage` used before `init()` | `IllegalStateException` |
 
 `StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.
@@ -588,6 +643,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - `EncryptedProxyStorage` keeps the files encrypted in another storage, with AES-256-GCM and a change of the key.
 - Fixed: on Windows `rebuild()` could leave out files saved within 16 ms before it, until the next recount.
 - `FallbackStorage` moves a running application from one storage to another: it saves to the new one, reads both, and `migrate()` moves the files.
+- `DeduplicatingStorage` stores equal files once.
 - `RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.
 - `IStorage.readTail()` reads the end of a file with its size.
 

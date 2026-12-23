@@ -1,18 +1,12 @@
 package com.nanolaba.filestorage.plain;
 
 import com.nanolaba.filestorage.StorageException;
-import com.nanolaba.logging.LogEntry;
-import com.nanolaba.logging.MemoryLogger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.nio.ByteBuffer;
-import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileChannel;
-import java.nio.channels.NonWritableChannelException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -40,11 +34,17 @@ class RecordStorageDurabilityTest {
     private final class Recording extends RecordStorage {
 
         IOException fileFailure;
-        IOException directoryFailure;
-        int directoryInterrupts;
 
         Recording(boolean windows) throws Exception {
-            this.windows = windows;
+            directorySync = new DirectorySync() {
+                @Override
+                FileChannel open(Path directory) {
+                    assertEquals(tempDir, directory);
+                    events.add("open the root");
+                    return new RecordingChannel(events);
+                }
+            };
+            directorySync.windows = windows;
             setRootDirectory(tempDir.toString());
             init();
         }
@@ -57,32 +57,12 @@ class RecordStorageDurabilityTest {
             }
         }
 
-        @Override
-        FileChannel openDirectory(Path directory) throws IOException {
-            assertEquals(tempDir, directory);
-            events.add("open the root");
-            if (directoryInterrupts > 0) {
-                directoryInterrupts--;
-                Thread.currentThread().interrupt();
-                throw new ClosedByInterruptException();
-            }
-            assertFalse(Thread.currentThread().isInterrupted(), "the interrupt would close the channel");
-            if (directoryFailure != null) {
-                throw directoryFailure;
-            }
-            return new RecordingChannel(events);
-        }
     }
 
     private Recording recording(boolean windows) throws Exception {
         Recording storage = new Recording(windows);
         events.clear();
         return storage;
-    }
-
-    @Test
-    void theStorageKnowsTheSystemItRunsOn() {
-        assertEquals(System.getProperty("os.name").startsWith("Windows"), new RecordStorage().windows);
     }
 
     /**
@@ -95,21 +75,6 @@ class RecordStorageDurabilityTest {
         file.close();
 
         assertThrows(IOException.class, () -> new RecordStorage().forceFile(file));
-    }
-
-    /**
-     * A regular file stands for the directory, which can't be opened on Windows.
-     */
-    @Test
-    void theRootIsOpenedForReading() throws Exception {
-        Path file = Files.writeString(tempDir.resolve("entries"), "abc");
-
-        try (FileChannel channel = new RecordStorage().openDirectory(file)) {
-            ByteBuffer buffer = ByteBuffer.allocate(8);
-            assertEquals(3, channel.read(buffer));
-            assertEquals("abc", new String(buffer.array(), 0, 3, StandardCharsets.UTF_8));
-            assertThrows(NonWritableChannelException.class, () -> channel.write(ByteBuffer.wrap(new byte[1])));
-        }
     }
 
     /**
@@ -185,29 +150,6 @@ class RecordStorageDurabilityTest {
         assertEquals("2", text(storage.readAsStream(1L)));
     }
 
-    @Test
-    void aRootThatCantBeForcedIsLoggedOnce() throws Exception {
-        Recording storage = recording(false);
-        storage.directoryFailure = new IOException("no directories here");
-
-        List<LogEntry> entries;
-        try (MemoryLogger memory = MemoryLogger.capture()) {
-            storage.save(1L, bytes("1"));
-            storage.save(65536L, bytes("2"));
-            entries = memory.getEntries(RecordStorage.class);
-        }
-
-        assertEquals(List.of("force a file of 64", "open the root", "force a file of 32"), events);
-        assertEquals(1, entries.size(), entries.toString());
-        LogEntry warning = entries.get(0);
-        assertEquals(LogEntry.LogEntryLevel.WARN, warning.getLevel());
-        assertSame(storage.directoryFailure, warning.getThrowable());
-        assertEquals("Can't write the directory of the storage " + tempDir + " to the disk; a file saved just before "
-                + "a power loss may be lost", warning.getFormattedMessage());
-        assertEquals("1", text(storage.readAsStream(1L)));
-        assertEquals("2", text(storage.readAsStream(65536L)));
-    }
-
     /**
      * The record is changed in place, so a save that fails puts the previous one back.
      */
@@ -256,25 +198,6 @@ class RecordStorageDurabilityTest {
         }
 
         assertEquals("1", text(storage.readAsStream(1L)));
-    }
-
-    @Test
-    void anInterruptedThreadForcesTheRootToo() throws Exception {
-        Recording storage = recording(false);
-        storage.directoryInterrupts = 1;
-
-        List<LogEntry> entries;
-        try (MemoryLogger memory = MemoryLogger.capture()) {
-            storage.save(1L, bytes("1"));
-            entries = memory.getEntries(RecordStorage.class);
-        } finally {
-            assertTrue(Thread.interrupted(), "the interrupt is left to the caller");
-        }
-
-        assertEquals(List.of("force a file of 64", "open the root", "open the root", "force true", "close"), events);
-        assertEquals(List.of(), entries);
-        storage.save(65536L, bytes("2"));
-        assertFalse(Thread.interrupted());
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.gzip.GzipProxyStorage;
 import com.nanolaba.filestorage.memory.MemoryStorage;
+import com.nanolaba.filestorage.plain.DeduplicatingStorage;
 import com.nanolaba.filestorage.plain.FileStorage;
 import com.nanolaba.filestorage.plain.RecordStorage;
 import org.junit.jupiter.api.Test;
@@ -138,6 +139,27 @@ class FallbackStorageSettingsTest {
         refused(files(root, "dt"), files(sameRoot, "dt"));
         refused(gzipOver(files(root, "dt")), files(root, "dt"));
         refused(records(tempDir.resolve("records")), records(tempDir.resolve("records")));
+        refused(deduplicating(tempDir.resolve("contents"), null), deduplicating(tempDir.resolve("contents"), null));
+    }
+
+    /**
+     * A save would delete its own reference as the previous version.
+     */
+    @Test
+    void aStorageOfReferencesOnTheOtherSideIsRefused() throws Exception {
+        MemoryStorage references = new MemoryStorage();
+        RecordStorage records = records(tempDir.resolve("records"));
+
+        refused(deduplicating(tempDir.resolve("a"), references), references);
+        refused(records, deduplicating(tempDir.resolve("b"), records(tempDir.resolve("records"))));
+    }
+
+    private static DeduplicatingStorage deduplicating(Path root, IStorage references) throws Exception {
+        DeduplicatingStorage storage = new DeduplicatingStorage();
+        storage.setRootDirectory(root.toString());
+        storage.setReferences(references);
+        storage.init();
+        return storage;
     }
 
     @Test
@@ -146,6 +168,7 @@ class FallbackStorageSettingsTest {
 
         fallback(gzip(tempDir.resolve("gzip")), plain);
         fallback(records(tempDir.resolve("records")), plain);
+        fallback(deduplicating(tempDir.resolve("contents"), null), plain);
         fallback(files(tempDir.resolve("root/nested"), "dt"), plain);
         fallback(new MemoryStorage(), plain);
         fallback(plain, new MemoryStorage());

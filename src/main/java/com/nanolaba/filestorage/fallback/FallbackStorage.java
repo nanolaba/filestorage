@@ -9,6 +9,7 @@ import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.encrypted.EncryptedProxyStorage;
 import com.nanolaba.filestorage.gzip.GzipProxyStorage;
+import com.nanolaba.filestorage.plain.DeduplicatingStorage;
 import com.nanolaba.filestorage.plain.FileStorage;
 import com.nanolaba.filestorage.plain.RecordStorage;
 import com.nanolaba.filestorage.util.FileByFile;
@@ -152,6 +153,9 @@ public class FallbackStorage implements IStorage {
         if (storage instanceof EncryptedProxyStorage) {
             return keepers(((EncryptedProxyStorage) storage).getOriginalStorage());
         }
+        if (storage instanceof DeduplicatingStorage && ((DeduplicatingStorage) storage).getReferences() != null) {
+            return Stream.concat(Stream.of(storage), keepers(((DeduplicatingStorage) storage).getReferences()));
+        }
         if (storage instanceof FallbackStorage) {
             return Stream.concat(keepers(((FallbackStorage) storage).primary),
                     keepers(((FallbackStorage) storage).previous));
@@ -164,7 +168,8 @@ public class FallbackStorage implements IStorage {
      */
     private static Path root(IStorage storage) {
         String directory = storage instanceof FileStorage ? ((FileStorage) storage).getRootDirectory()
-                : storage instanceof RecordStorage ? ((RecordStorage) storage).getRootDirectory() : null;
+                : storage instanceof RecordStorage ? ((RecordStorage) storage).getRootDirectory()
+                : storage instanceof DeduplicatingStorage ? ((DeduplicatingStorage) storage).getRootDirectory() : null;
         return directory == null ? null : Paths.get(directory);
     }
 

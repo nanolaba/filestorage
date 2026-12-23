@@ -44,6 +44,7 @@ public final class GzipCompressingInputStream extends InputStream {
     private Deflater deflater;
     private final CRC32 crc = new CRC32();
     private final byte[] input;
+    private int filled;
     private byte[] trailer;
     private final byte[] singleByte = new byte[1];
 
@@ -160,30 +161,27 @@ public final class GzipCompressingInputStream extends InputStream {
     }
 
     private void fill() throws IOException {
-        int count;
-        if (sampled) {
-            count = source.read(input, 0, input.length);
-        } else {
+        // A whole buffer, however the source gives its bytes: the blocks of a file that is only stored are as long as
+        // what the deflater gets, and equal files must give equal gzips (a DeduplicatingStorage finds them so).
+        // Not readNBytes(): ByteArrayInputStream and others override it with a single read.
+        for (int n; filled < input.length && (n = source.read(input, filled, input.length - filled)) >= 0; ) {
+            filled += n; // kept if the source fails now, for a reader that tries again
+        }
+        int count = filled;
+        filled = 0;
+        if (!sampled) {
             sampled = true;
-            // Not readNBytes(): ByteArrayInputStream and others override it with a single read.
-            count = 0;
-            for (int n; count < input.length && (n = source.read(input, count, input.length - count)) >= 0; ) {
-                count += n;
-            }
-            if (count == 0) {
-                count = -1;
-            } else if (count >= MIN_SAMPLE && incompressible(input, count)) {
+            if (count >= MIN_SAMPLE && incompressible(input, count)) {
                 // A new deflater, so the whole stream is stored: once deflate() has been called, as it has for the
                 // header, even without input, zlib deflates the input given after setLevel() at the old level.
                 deflater.end();
                 deflater = deflaters.apply(Deflater.NO_COMPRESSION);
             }
         }
-        if (count < 0) {
+        if (count == 0) {
             sourceFinished = true;
             deflater.finish();
         } else {
-            // Adds nothing if the source gave no bytes this time.
             crc.update(input, 0, count);
             bytesRead += count;
             deflater.setInput(input, 0, count);

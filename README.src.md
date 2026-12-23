@@ -22,14 +22,14 @@ ${widget:badge(type='license', value='Apache-2.0', url='https://www.apache.org/l
 
 ${name} is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,<!--en-->
 `IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed or<!--en-->
-encrypted over either; or, for tiny values, as records of a few large files. It is made for the attachments of an<!--en-->
-application whose database refers to them by id: a save never leaves a half-written file,<!--en-->
+encrypted over either; with equal files stored once; or, for tiny values, as records of a few large files. It is made<!--en-->
+for the attachments of an application whose database refers to them by id: a save never leaves a half-written file,<!--en-->
 a staged save follows a database transaction, every save reports<!--en-->
 the SHA-256 of its content, and the storage can keep statistics by day of what it holds.<!--en-->
 ${name} — небольшая библиотека для Java 17, которая хранит файлы («блобы») по идентификатору `Long`<!--ru-->
 за одним интерфейсом `IStorage`: на диске, по файлу на id в дереве каталогов; в памяти, для тестов;<!--ru-->
-в сжатом (gzip) или зашифрованном виде поверх любого из них; или, для крошечных значений, записями в нескольких больших<!--ru-->
-файлах. Она сделана для вложений приложения, база данных которого ссылается на них по id: сохранение никогда<!--ru-->
+в сжатом (gzip) или зашифрованном виде поверх любого из них; так, что одинаковые файлы лежат один раз; или, для<!--ru-->
+крошечных значений, записями в нескольких больших файлах. Она сделана для вложений приложения, база данных которого ссылается на них по id: сохранение никогда<!--ru-->
 не оставляет недописанный файл, отложенное сохранение следует за транзакцией базы, каждое сохранение<!--ru-->
 возвращает SHA-256 содержимого, а хранилище может вести статистику по дням: сколько в нём файлов и байтов.<!--ru-->
 
@@ -44,8 +44,8 @@ ${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержан
 
 ## ${en:'Why FileStorage', ru:'Зачем нужен FileStorage'}
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
-- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `EncryptedProxyStorage` шифрует, `RecordStorage` складывает крошечные значения в несколько файлов, `FallbackStorage` переводит работающее приложение с одного хранилища на другое, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `DeduplicatingStorage` stores equal files once, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
+- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `EncryptedProxyStorage` шифрует, `RecordStorage` складывает крошечные значения в несколько файлов, `DeduplicatingStorage` хранит одинаковые файлы один раз, `FallbackStorage` переводит работающее приложение с одного хранилища на другое, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.<!--en-->
 - **Сохранение — всё или ничего.** Файл пишется под временным именем рядом с целевым и переименовывается поверх него: читатель никогда не видит недописанный файл, а неудачное сохранение оставляет прежнюю версию. С `syncOnSave` (по умолчанию) данные оказываются на диске до переименования, поэтому и отключение питания не оставит под этим именем пустой файл.<!--ru-->
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.<!--en-->
@@ -270,6 +270,41 @@ ${widget:import(path='${examples}/RecordsExample.java', region='records', wrap='
 - `getStorageInfo()` counts the records on every call; there is no history by day.<!--en-->
 - `getStorageInfo()` пересчитывает записи при каждом вызове; истории по дням нет.<!--ru-->
 
+### DeduplicatingStorage
+
+${en:'Stores equal files once: a content is kept under its SHA-256, and an id only refers to it. For files that come again and again, such as a form or a scan attached to many letters:', ru:'Хранит одинаковые файлы один раз: содержимое лежит под своим SHA-256, а id только ссылается на него. Для файлов, которые приходят снова и снова, например бланка или скана, приложенного ко многим письмам:'}
+
+${widget:import(path='${examples}/DeduplicationExample.java', region='deduplicate', wrap='true')}
+
+```
+<root>/
+├── contents/ab/cd/abcd….dt    ${en:'the content with this SHA-256', ru:'содержимое с этим SHA-256'}
+├── references/                ${en:'the hash and the size for every id, in records of 128 bytes', ru:'хеш и размер для каждого id, записями по 128 байтов'}
+└── storage.properties
+```
+
+${en:'It pays only if there are enough copies. Measure it on the storage you have:', ru:'Это окупается, только если копий достаточно. Проверьте на том хранилище, которое у вас есть:'}
+
+${widget:import(path='${examples}/DeduplicationExample.java', region='copies', wrap='true')}
+
+| ${en:'Setting', ru:'Настройка'} | ${en:'Default', ru:'По умолчанию'} | ${en:'What it does', ru:'Что делает'} |
+|---|---|---|
+| `rootDirectory` | | ${en:'The root of the storage, a directory of its own; required.', ru:'Корень хранилища, отдельный каталог; обязательна.'} |
+| `createRootDirectory` | `true` | ${en:'Whether `init()` creates a missing root.', ru:'Создаёт ли `init()` отсутствующий корень.'} |
+| `references` | | ${en:'Another storage for the references, for instance a `FileStorage` if the ids are far apart. Without it they are a `RecordStorage` inside the root.', ru:'Другое хранилище для ссылок, например `FileStorage`, если id идут с большими промежутками. Без настройки это `RecordStorage` внутри корня.'} |
+| `syncOnSave` | `true` | ${en:'Whether a save returns only once the content and then its reference are on the disk.', ru:'Возвращается ли сохранение только после того, как на диске оказались содержимое, а за ним ссылка.'} |
+
+- **Call `rebuild()` regularly**, say every night: a delete or a replace changes the reference only, and `rebuild()` deletes the contents that no file refers to any more. It works while files are saved, and spares what was saved within the last day.<!--en-->
+- **Регулярно вызывайте `rebuild()`**, например каждую ночь: удаление и замена меняют только ссылку, а содержимое, на которое больше не ссылается ни один файл, удаляет `rebuild()`. Он работает, пока файлы сохраняются, и не трогает сохранённое за последние сутки.<!--ru-->
+- **The references are data.** Without them nobody knows which file a content is. Back them up before the contents, and not while `rebuild()` runs. If they are lost, restore them before the next `rebuild()`, which would take the contents for garbage. It deletes nothing if a reference can't be read or if there are no files at all.<!--en-->
+- **Ссылки — это данные.** Без них неизвестно, какому файлу принадлежит содержимое. Копируйте их в резервную копию раньше содержимого и не во время `rebuild()`. Если они потеряны, восстановите их до следующего `rebuild()`, который принял бы содержимое за мусор. Он ничего не удаляет, если какая-то ссылка не читается или если файлов нет вовсе.<!--ru-->
+- One damaged content damages all files that refer to it. A content that is missing or has another size throws `StorageFileDamagedException`, and saving the same file again repairs it.<!--en-->
+- Одно повреждённое содержимое портит все файлы, которые на него ссылаются. Если содержимого нет или его размер другой, бросается `StorageFileDamagedException`; повторное сохранение того же файла исправляет это.<!--ru-->
+- A `GzipProxyStorage` works over it, with the same level for all files: equal files give equal `.gz` files, except between `save()` and `write()`, and possibly after an update of the JDK. An `EncryptedProxyStorage` over it finds no copies, since a file is encrypted in another way every time.<!--en-->
+- `GzipProxyStorage` поверх него работает, если уровень сжатия у всех файлов один: одинаковые файлы дают одинаковые `.gz` — кроме сохранённых через `save()` и через `write()` и, возможно, после обновления JDK. `EncryptedProxyStorage` поверх него копий не находит: файл каждый раз шифруется по-другому.<!--ru-->
+- Several processes may read a root, but only one instance in one process may write to it. Versions before 2.0 do not have this storage.<!--en-->
+- Читать корень могут несколько процессов, а писать в него — только один экземпляр в одном процессе. В версиях до 2.0 этого хранилища нет.<!--ru-->
+
 ## ${en:'Saving', ru:'Сохранение'}
 
 `save(id, in)` replaces the file with this id and closes the input, whether it succeeds or not; if it<!--en-->
@@ -308,12 +343,12 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 
 ## ${en:'Reading, listing and deleting', ru:'Чтение, перечисление и удаление'}
 
-- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.<!--en-->
-- `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл нельзя заменить, пока открыт его поток: сохранение повторяет попытки около двух секунд и завершается ошибкой, поэтому закрывайте потоки сразу.<!--ru-->
+- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.<!--en-->
+- `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл в `FileStorage` нельзя заменить, пока открыт его поток: сохранение повторяет попытки около двух секунд и завершается ошибкой, поэтому закрывайте потоки сразу.<!--ru-->
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.<!--en-->
 - `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.<!--ru-->
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage` and an `EncryptedProxyStorage` over one of them implement it.<!--en-->
-- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage` и в `EncryptedProxyStorage` поверх любого из них.<!--ru-->
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.<!--en-->
+- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage`, `DeduplicatingStorage` и в `EncryptedProxyStorage` поверх любого из них.<!--ru-->
 - `delete(id)` of a missing file does nothing.<!--en-->
 - `delete(id)` отсутствующего файла ничего не делает.<!--ru-->
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.<!--en-->
@@ -328,10 +363,11 @@ ${widget:import(path='${examples}/MaintenanceExample.java', region='cleanup', wr
 | ${en:'A `null` id', ru:'id равен `null`'} | `NullPointerException` |
 | ${en:'Reading a file that is not there', ru:'Чтение отсутствующего файла'} | `StorageFileNotFoundException` |
 | ${en:'Reading a damaged record of a `RecordStorage`', ru:'Чтение повреждённой записи `RecordStorage`'} | `StorageFileDamagedException` |
+| ${en:'Reading a file of a `DeduplicatingStorage` whose content is missing or has another size', ru:'Чтение файла `DeduplicatingStorage`, у которого пропало содержимое или изменился его размер'} | `StorageFileDamagedException` |
 | ${en:'Reading a file of an `EncryptedProxyStorage` that was changed on the disk', ru:'Чтение файла `EncryptedProxyStorage`, который изменили на диске'} | ${en:'`StorageFileDamagedException`, or an `IOException` of the stream', ru:'`StorageFileDamagedException` или `IOException` потока'} |
 | ${en:'Any other failure, such as an I/O error', ru:'Любая другая ошибка, например ввода-вывода'} | `StorageException` |
 | ${en:'A method the storage does not support, such as `save` of a `ReadOnlyFileStorage`', ru:'Метод, который хранилище не поддерживает, например `save` у `ReadOnlyFileStorage`'} | `UnsupportedOperationException` |
-| ${en:'A `FileStorage`, `RecordStorage`, `FallbackStorage` or `EncryptedProxyStorage` used before `init()`', ru:'`FileStorage`, `RecordStorage`, `FallbackStorage` или `EncryptedProxyStorage` используется до `init()`'} | `IllegalStateException` |
+| ${en:'Any storage but `MemoryStorage` and `GzipProxyStorage` used before `init()`', ru:'Любое хранилище, кроме `MemoryStorage` и `GzipProxyStorage`, используется до `init()`'} | `IllegalStateException` |
 
 `StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)<!--en-->
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.<!--en-->
@@ -536,6 +572,7 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 - ${en:'`EncryptedProxyStorage` keeps the files encrypted in another storage, with AES-256-GCM and a change of the key.', ru:'`EncryptedProxyStorage` хранит файлы в другом хранилище зашифрованными, через AES-256-GCM, с возможностью сменить ключ.'}
 - ${en:'Fixed: on Windows `rebuild()` could leave out files saved within 16 ms before it, until the next recount.', ru:'Исправлено: в Windows `rebuild()` мог не посчитать файлы, сохранённые не раньше чем за 16 мс до него, до следующего пересчёта.'}
 - ${en:'`FallbackStorage` moves a running application from one storage to another: it saves to the new one, reads both, and `migrate()` moves the files.', ru:'`FallbackStorage` переводит работающее приложение с одного хранилища на другое: сохраняет в новое, читает из обоих, а `migrate()` переносит файлы.'}
+- ${en:'`DeduplicatingStorage` stores equal files once.', ru:'`DeduplicatingStorage` хранит одинаковые файлы один раз.'}
 - ${en:'`RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.', ru:'`RecordStorage` хранит крошечные значения, например хеши, записями в нескольких больших файлах, а не по файлу на каждое.'}
 - ${en:'`IStorage.readTail()` reads the end of a file with its size.', ru:'`IStorage.readTail()` читает конец файла вместе с его размером.'}
 
