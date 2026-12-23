@@ -69,7 +69,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 
 ## Installation
 
-The latest stable version is **1.1**.
+The latest stable version is **1.1**; the version under development is **2.0-SNAPSHOT** (see [Changelog](#changelog)).
 
 Maven:
 
@@ -636,6 +636,8 @@ mvn verify -Dgpg.skip=true       # the jars, with Javadoc that fails on a missin
 JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Changelog
+
+**2.0-SNAPSHOT** (in development)
 
 **1.1**
 
