@@ -27,6 +27,7 @@ public class GzipProxyFileStorageTest extends AbstractStorageTest<GzipProxyStora
     static FileStorage fileStorage(Path dir) throws Exception {
         FileStorage storage = new FileStorage();
         storage.setRootDirectory(dir.toString());
+        storage.setSyncOnSave(false); // most of the time of a save; FileStorageDurabilityTest checks it
         storage.init();
         return storage;
     }

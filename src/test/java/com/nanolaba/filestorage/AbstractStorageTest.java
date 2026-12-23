@@ -386,15 +386,17 @@ public abstract class AbstractStorageTest<T extends IStorage> {
 
     @Test
     void concurrentSavesAreAllKept() throws Exception {
-        int files = 2000;
+        // From 1000 on ten ids share a directory of a FileStorage, which several threads then create at once.
+        int first = 1000;
+        int files = 300;
 
-        inParallel(files, id -> storage.save(id, bytes("file " + id)));
+        inParallel(files, i -> storage.save(first + i, bytes("file " + i)));
 
         if (tracksStatistics()) {
             assertEquals(files, storage.getStorageInfo().getFileCount());
         }
-        for (long id = 0; id < files; id++) {
-            assertEquals("file " + id, text(storage.readAsStream(id)));
+        for (long i = 0; i < files; i++) {
+            assertEquals("file " + i, text(storage.readAsStream(first + i)));
         }
     }
 

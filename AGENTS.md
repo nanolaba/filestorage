@@ -41,6 +41,7 @@ The `test` phase runs **pitest-maven** with `mutationThreshold=100`: a surviving
 - The threshold holds on Linux and on Windows. Code that behaves differently per OS (`AtomicMove` retries a rename refused on Windows, `FileStorage.forceDirectory` does nothing there) is reached through package-private seams, so both branches are tested on every OS; `@EnabledOnOs` tests do not count for that.
 - Calls of Nanolog's `LOG` are mutated like any other call: tests check what is logged with `MemoryLogger.install()` (JVM-wide, for lines logged by the threads of the statistics) or `MemoryLogger.capture()` (this thread only).
 - `src/main/resources/META-INF/nanolog/levels.properties` (`com.nanolaba.filestorage=INFO`) keeps the library's `DEBUG` lines off in applications that never configured Nanolog; Nanolog (1.4.2+) applies it to the classes of this jar only, and older versions ignore it. `MemoryLogger` still sees `DEBUG` in the tests.
+- Each worker process of pitest first runs all test classes that cover its class, only to list their tests, and a new process starts for every class and after every mutant that timed out: the time of the whole suite counts, not that of one test. Forcing files to the disk is slow on the Windows runners of CI, so the contract tests over files set `syncOnSave=false`; `FileStorageDurabilityTest` checks the forcing.
 - Pitest's default mutators do not remove `synchronized` blocks, so a thread-safety fix needs a deterministic test of the contract.
 
 ### Javadoc

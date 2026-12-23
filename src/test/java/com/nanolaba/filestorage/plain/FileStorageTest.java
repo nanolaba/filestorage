@@ -41,7 +41,9 @@ public class FileStorageTest extends AbstractStorageTest<FileStorage> {
 
     @Override
     protected FileStorage createStorage(Path dir) throws Exception {
-        return FileStorageStatisticsTest.tracked(dir, Clock.systemUTC());
+        FileStorage storage = FileStorageStatisticsTest.tracked(dir, Clock.systemUTC());
+        storage.setSyncOnSave(false); // most of the time of a save; FileStorageDurabilityTest checks it
+        return storage;
     }
 
     /**

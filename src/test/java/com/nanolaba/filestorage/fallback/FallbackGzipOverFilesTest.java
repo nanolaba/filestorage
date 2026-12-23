@@ -49,6 +49,7 @@ public class FallbackGzipOverFilesTest extends AbstractStorageTest<FallbackStora
         FileStorage storage = new FileStorage();
         storage.setRootDirectory(root.toString());
         storage.setDatafileExtension(extension);
+        storage.setSyncOnSave(false); // most of the time of a save; FileStorageDurabilityTest checks it
         storage.init();
         return storage;
     }
