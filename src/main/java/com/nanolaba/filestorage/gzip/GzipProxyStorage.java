@@ -27,7 +27,7 @@ import java.util.zip.GZIPOutputStream;
  * Keeps the files gzip-compressed in another storage, the {@link #setOriginalStorage original storage}.
  * <p>
  * {@link #size} is the size of the uncompressed file, read from the end of the stored one. A large file that a version
- * before 2.0 saved doesn't have it there, and neither can it be read from an original storage without
+ * before 1.1 saved doesn't have it there, and neither can it be read from an original storage without
  * {@link IStorage#readTail}: such a file is decompressed to find its size, unless it is kept in the optional
  * {@link #setFilesizeStorage filesize storage}. {@link #getStorageInfo()} is the one of the original storage, so its
  * total size is the compressed one.
@@ -157,7 +157,7 @@ public class GzipProxyStorage implements IStorage {
     /**
      * The storage that keeps, as decimal text under the same id, the uncompressed sizes {@link #size} can't read from
      * the end of the files, so that it doesn't decompress them each time; optional, {@code null} by default. These
-     * are the files of about 4 MB and more saved by versions before 2.0 and all the files of an original storage that
+     * are the files of about 4 MB and more saved by versions before 1.1 and all the files of an original storage that
      * can't {@link IStorage#readTail read the end of a file}. A save deletes the size of the version it replaces, so
      * an application can go back to an older version, which reads the sizes from here only. A
      * {@link com.nanolaba.filestorage.plain.RecordStorage} keeps them in a few files, not in one for each.

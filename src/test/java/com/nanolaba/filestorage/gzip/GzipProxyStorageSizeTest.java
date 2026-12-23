@@ -123,7 +123,7 @@ class GzipProxyStorageSizeTest {
     }
 
     /**
-     * Versions before 2.0 end a large file with the trailer of its data, which can't be trusted at that length.
+     * Versions before 1.1 end a large file with the trailer of its data, which can't be trusted at that length.
      */
     @Test
     void theSizeOfALargeFileOfAnOlderVersionIsFoundByDecompressing() throws Exception {

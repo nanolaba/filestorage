@@ -75,7 +75,7 @@ final class GzipSize {
 
     /**
      * The size of the content of a gzip file by the end of the file, or {@code null} if the end doesn't tell it: the
-     * file is long and has no {@link #member}, as those of the versions before 2.0, or the size there can't be that of
+     * file is long and has no {@link #member}, as those of the versions before 1.1, or the size there can't be that of
      * a file of this length, because the file is damaged or another tool wrote it with several members. That catches
      * most of such files, not all: the size of a last member that is most of the file passes for the size of the whole.
      */

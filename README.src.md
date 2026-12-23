@@ -159,7 +159,7 @@ ${widget:import(path='${examples}/GzipExample.java', region='gzip', wrap='true')
 | ${en:'Setting', ru:'Настройка'} | ${en:'Default', ru:'По умолчанию'} | ${en:'What it does', ru:'Что делает'} |
 |---|---|---|
 | `originalStorage` | | ${en:'The storage of the compressed files; required.', ru:'Хранилище сжатых файлов; обязательна.'} |
-| `filesizeStorage` | | ${en:'An optional storage of the uncompressed sizes that are not at the end of the files, as decimal text under the same id: of files of about 4 MB and more saved by versions before 2.0, and of all files over a storage of your own without `readTail()`. Without it `size()` decompresses such a file every time.', ru:'Необязательное хранилище несжатых размеров, которых нет в конце файлов, — десятичным текстом под тем же id: для файлов примерно от 4 МБ, сохранённых версиями до 2.0, и для всех файлов поверх вашего собственного хранилища без `readTail()`. Без него `size()` каждый раз распаковывает такой файл.'} |
+| `filesizeStorage` | | ${en:'An optional storage of the uncompressed sizes that are not at the end of the files, as decimal text under the same id: of files of about 4 MB and more saved by versions before 1.1, and of all files over a storage of your own without `readTail()`. Without it `size()` decompresses such a file every time.', ru:'Необязательное хранилище несжатых размеров, которых нет в конце файлов, — десятичным текстом под тем же id: для файлов примерно от 4 МБ, сохранённых версиями до 1.1, и для всех файлов поверх вашего собственного хранилища без `readTail()`. Без него `size()` каждый раз распаковывает такой файл.'} |
 | `compressionLevel` | `-1` (6) | ${en:'From 1 (fastest) to 9 (smallest). Level 9 compresses text about 3 times slower than level 6 for files 5% smaller.', ru:'От 1 (быстрее всего) до 9 (меньше всего). Уровень 9 сжимает текст примерно втрое медленнее уровня 6, а файлы получаются на 5% меньше.'} |
 | `skipIncompressible` | `true` | ${en:'Whether a file whose first buffer shrinks by less than 3% is stored at level 0. Still a standard gzip.', ru:'Сохранять ли на уровне 0 файл, первый буфер которого сжимается меньше чем на 3%. Это всё равно стандартный gzip.'} |
 | `bufferSize` | `65536` | ${en:'The buffer of the compression, and the sample that decides whether a file is compressible.', ru:'Буфер сжатия и та порция, по которой решается, сжимается ли файл.'} |
@@ -263,8 +263,8 @@ ${widget:import(path='${examples}/RecordsExample.java', region='records', wrap='
 - Содержимое, которое не помещается, отвергается с `StorageException`, а прежнее остаётся.<!--ru-->
 - Every record has a checksum. A damaged one throws `StorageFileDamagedException` until it is saved again; `GzipProxyStorage` finds a damaged size from the file and keeps it again.<!--en-->
 - У каждой записи есть контрольная сумма. Повреждённая бросает `StorageFileDamagedException`, пока её не сохранят снова; повреждённый размер `GzipProxyStorage` находит по самому файлу и записывает заново.<!--ru-->
-- `init()` keeps the two sizes in `storage.properties` and refuses a root set up with others, or the root of a `FileStorage`. Versions before 2.0 do not have this storage.<!--en-->
-- `init()` записывает оба размера в `storage.properties` и отказывается открыть корень с другими размерами или корень `FileStorage`. В версиях до 2.0 этого хранилища нет.<!--ru-->
+- `init()` keeps the two sizes in `storage.properties` and refuses a root set up with others, or the root of a `FileStorage`. Versions before 1.1 do not have this storage.<!--en-->
+- `init()` записывает оба размера в `storage.properties` и отказывается открыть корень с другими размерами или корень `FileStorage`. В версиях до 1.1 этого хранилища нет.<!--ru-->
 - It also fits as the `filesizeStorage` of a `GzipProxyStorage`. Copy the sizes that a `FileStorage` keeps there into it with `forEachId()` and delete the old directory: an application that went back to it would read the old sizes of files replaced since.<!--en-->
 - Подходит и как `filesizeStorage` для `GzipProxyStorage`. Размеры, которые там хранит `FileStorage`, скопируйте в него через `forEachId()`, а старый каталог удалите: приложение, вернувшееся к нему, прочитало бы прежние размеры файлов, заменённых с тех пор.<!--ru-->
 - `getStorageInfo()` counts the records on every call; there is no history by day.<!--en-->
@@ -302,8 +302,8 @@ ${widget:import(path='${examples}/DeduplicationExample.java', region='copies', w
 - Одно повреждённое содержимое портит все файлы, которые на него ссылаются. Если содержимого нет или его размер другой, бросается `StorageFileDamagedException`; повторное сохранение того же файла исправляет это.<!--ru-->
 - A `GzipProxyStorage` works over it, with the same level for all files: equal files give equal `.gz` files, except between `save()` and `write()`, and possibly after an update of the JDK. An `EncryptedProxyStorage` over it finds no copies, since a file is encrypted in another way every time.<!--en-->
 - `GzipProxyStorage` поверх него работает, если уровень сжатия у всех файлов один: одинаковые файлы дают одинаковые `.gz` — кроме сохранённых через `save()` и через `write()` и, возможно, после обновления JDK. `EncryptedProxyStorage` поверх него копий не находит: файл каждый раз шифруется по-другому.<!--ru-->
-- Several processes may read a root, but only one instance in one process may write to it. Versions before 2.0 do not have this storage.<!--en-->
-- Читать корень могут несколько процессов, а писать в него — только один экземпляр в одном процессе. В версиях до 2.0 этого хранилища нет.<!--ru-->
+- Several processes may read a root, but only one instance in one process may write to it. Versions before 1.1 do not have this storage.<!--en-->
+- Читать корень могут несколько процессов, а писать в него — только один экземпляр в одном процессе. В версиях до 1.1 этого хранилища нет.<!--ru-->
 
 ## ${en:'Saving', ru:'Сохранение'}
 
@@ -507,11 +507,11 @@ has no `storage.properties`: `init()` checks it against its files and then write
 стандартный gzip и размеры десятичным текстом остаются прежними. У корня, записанного до 0.3.0, нет<!--ru-->
 `storage.properties`: `init()` сверяет с ним файлы и после этого записывает его.<!--ru-->
 
-A `GzipProxyStorage` that had a `filesizeStorage` before 2.0 can keep it: new sizes are not added to it, and a save<!--en-->
+A `GzipProxyStorage` that had a `filesizeStorage` before 1.1 can keep it: new sizes are not added to it, and a save<!--en-->
 deletes the size it replaces, so after a rollback the older version finds no stale size there. Remove the setting<!--en-->
 only together with the stored sizes: a rollback would read them again, wrong for every file replaced since. Without<!--en-->
 them `size()` decompresses the files of about 4 MB and more that the older versions saved.<!--en-->
-`GzipProxyStorage`, у которого до 2.0 был `filesizeStorage`, может его сохранить: новые размеры туда не<!--ru-->
+`GzipProxyStorage`, у которого до 1.1 был `filesizeStorage`, может его сохранить: новые размеры туда не<!--ru-->
 добавляются, а сохранение удаляет размер заменённого файла, поэтому после отката старая версия не найдёт там<!--ru-->
 устаревшего размера. Убирайте настройку только вместе с самими размерами: после отката они прочитались бы снова,<!--ru-->
 неверные для каждого заменённого с тех пор файла. Без них `size()` распаковывает файлы примерно от 4 МБ,<!--ru-->
@@ -568,6 +568,9 @@ ${en:'JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).', ru:'Нужен 
 ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
+${widget:endIf}
+**1.1**
+
 - ${en:'`GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.', ru:'`GzipProxyStorage.size()` читает размер из конца сохранённого файла, и `filesizeStorage` — ещё по файлу на каждый сохранённый — больше не нужен. Он по-прежнему используется для больших файлов старых версий.'}
 - ${en:'`EncryptedProxyStorage` keeps the files encrypted in another storage, with AES-256-GCM and a change of the key.', ru:'`EncryptedProxyStorage` хранит файлы в другом хранилище зашифрованными, через AES-256-GCM, с возможностью сменить ключ.'}
 - ${en:'Fixed: on Windows `rebuild()` could leave out files saved within 16 ms before it, until the next recount.', ru:'Исправлено: в Windows `rebuild()` мог не посчитать файлы, сохранённые не раньше чем за 16 мс до него, до следующего пересчёта.'}
@@ -576,7 +579,6 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 - ${en:'`RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.', ru:'`RecordStorage` хранит крошечные значения, например хеши, записями в нескольких больших файлах, а не по файлу на каждое.'}
 - ${en:'`IStorage.readTail()` reads the end of a file with its size.', ru:'`IStorage.readTail()` читает конец файла вместе с его размером.'}
 
-${widget:endIf}
 **1.0.0**
 
 - ${en:'Logging through Nanolog 1.4.2 instead of `System.Logger`; the `DEBUG` lines of the library are off unless the application turns them on.', ru:'Логирование через Nanolog 1.4.2 вместо `System.Logger`; строки `DEBUG` библиотеки выключены, пока приложение их не включит.'}

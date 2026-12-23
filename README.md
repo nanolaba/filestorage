@@ -6,7 +6,7 @@
 
 [![CI build status](https://github.com/nanolaba/filestorage/actions/workflows/ci.yml/badge.svg)](https://github.com/nanolaba/filestorage/actions/workflows/ci.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/com.nanolaba/filestorage?label=Maven%20Central)](https://central.sonatype.com/artifact/com.nanolaba/filestorage)
-[![API documentation on javadoc.io](https://img.shields.io/badge/javadoc-1.0.0-blue.svg)](https://javadoc.io/doc/com.nanolaba/filestorage/1.0.0)
+[![API documentation on javadoc.io](https://img.shields.io/badge/javadoc-1.1-blue.svg)](https://javadoc.io/doc/com.nanolaba/filestorage/1.1)
 [![Java 17 or newer](https://img.shields.io/badge/java-17+-blue.svg)](https://adoptium.net/)
 [![Every mutant of pitest is killed](https://img.shields.io/badge/mutation_coverage-100%25-brightgreen.svg)](https://pitest.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
@@ -69,7 +69,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 
 ## Installation
 
-The latest stable version is **1.0.0**; the version under development is **2.0-SNAPSHOT** (see [Changelog](#changelog)).
+The latest stable version is **1.1**.
 
 Maven:
 
@@ -77,14 +77,14 @@ Maven:
 <dependency>
     <groupId>com.nanolaba</groupId>
     <artifactId>filestorage</artifactId>
-    <version>1.0.0</version>
+    <version>1.1</version>
 </dependency>
 ```
 
 Gradle:
 
 ```groovy
-implementation 'com.nanolaba:filestorage:1.0.0'
+implementation 'com.nanolaba:filestorage:1.1'
 ```
 
 The library needs Java 17 or newer.
@@ -190,7 +190,7 @@ long stored = files.size(7L);                    // the size on disk
 | Setting | Default | What it does |
 |---|---|---|
 | `originalStorage` | | The storage of the compressed files; required. |
-| `filesizeStorage` | | An optional storage of the uncompressed sizes that are not at the end of the files, as decimal text under the same id: of files of about 4 MB and more saved by versions before 2.0, and of all files over a storage of your own without `readTail()`. Without it `size()` decompresses such a file every time. |
+| `filesizeStorage` | | An optional storage of the uncompressed sizes that are not at the end of the files, as decimal text under the same id: of files of about 4 MB and more saved by versions before 1.1, and of all files over a storage of your own without `readTail()`. Without it `size()` decompresses such a file every time. |
 | `compressionLevel` | `-1` (6) | From 1 (fastest) to 9 (smallest). Level 9 compresses text about 3 times slower than level 6 for files 5% smaller. |
 | `skipIncompressible` | `true` | Whether a file whose first buffer shrinks by less than 3% is stored at level 0. Still a standard gzip. |
 | `bufferSize` | `65536` | The buffer of the compression, and the sample that decides whether a file is compressible. |
@@ -313,7 +313,7 @@ try (InputStream in = hashes.readAsStream(1234567L)) {
 - The place of a record follows from the id: with the defaults id 1,000,000 is in `<root>/15.rec`, the file of the ids from 983,040 to 1,048,575. The ids should be mostly consecutive, as those of a database sequence are: a file with a single record can take 2 MB. The space of a deleted value is used again by the same id only.
 - A content that does not fit is refused with a `StorageException`, and the previous one stays.
 - Every record has a checksum. A damaged one throws `StorageFileDamagedException` until it is saved again; `GzipProxyStorage` finds a damaged size from the file and keeps it again.
-- `init()` keeps the two sizes in `storage.properties` and refuses a root set up with others, or the root of a `FileStorage`. Versions before 2.0 do not have this storage.
+- `init()` keeps the two sizes in `storage.properties` and refuses a root set up with others, or the root of a `FileStorage`. Versions before 1.1 do not have this storage.
 - It also fits as the `filesizeStorage` of a `GzipProxyStorage`. Copy the sizes that a `FileStorage` keeps there into it with `forEachId()` and delete the old directory: an application that went back to it would read the old sizes of files replaced since.
 - `getStorageInfo()` counts the records on every call; there is no history by day.
 
@@ -368,7 +368,7 @@ storage.forEachId(id -> {
 - **The references are data.** Without them nobody knows which file a content is. Back them up before the contents, and not while `rebuild()` runs. If they are lost, restore them before the next `rebuild()`, which would take the contents for garbage. It deletes nothing if a reference can't be read or if there are no files at all.
 - One damaged content damages all files that refer to it. A content that is missing or has another size throws `StorageFileDamagedException`, and saving the same file again repairs it.
 - A `GzipProxyStorage` works over it, with the same level for all files: equal files give equal `.gz` files, except between `save()` and `write()`, and possibly after an update of the JDK. An `EncryptedProxyStorage` over it finds no copies, since a file is encrypted in another way every time.
-- Several processes may read a root, but only one instance in one process may write to it. Versions before 2.0 do not have this storage.
+- Several processes may read a root, but only one instance in one process may write to it. Versions before 1.1 do not have this storage.
 
 ## Saving
 
@@ -596,7 +596,7 @@ files: the directory layout, the keys of `storage.properties` (versions before 0
 `info.properties`, standard gzip, and sizes as decimal text stay as they are. A root written before 0.3.0
 has no `storage.properties`: `init()` checks it against its files and then writes the file.
 
-A `GzipProxyStorage` that had a `filesizeStorage` before 2.0 can keep it: new sizes are not added to it, and a save
+A `GzipProxyStorage` that had a `filesizeStorage` before 1.1 can keep it: new sizes are not added to it, and a save
 deletes the size it replaces, so after a rollback the older version finds no stale size there. Remove the setting
 only together with the stored sizes: a rollback would read them again, wrong for every file replaced since. Without
 them `size()` decompresses the files of about 4 MB and more that the older versions saved.
@@ -637,7 +637,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Changelog
 
-**2.0-SNAPSHOT** (in development)
+**1.1**
 
 - `GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.
 - `EncryptedProxyStorage` keeps the files encrypted in another storage, with AES-256-GCM and a change of the key.
