@@ -3,6 +3,7 @@ package com.nanolaba.filestorage.gzip;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.StorageFileDamagedException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.TestStreams.BrokenInputStream;
 import com.nanolaba.filestorage.memory.MemoryStorage;
@@ -19,6 +20,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -536,6 +538,40 @@ public class GzipProxyStorageTest {
 
         assertEquals("Can't read filesize", e.getMessage());
         assertSame(failure, e.getCause());
+    }
+
+    /**
+     * Unlike a failure to read, which may pass, a damaged size stays damaged until it is saved again.
+     */
+    @Test
+    void aDamagedSizeIsFoundFromTheFile() throws Exception {
+        storage.save(1L, bytes("12345"));
+        MemoryStorage damaged = new MemoryStorage() {
+            @Override
+            public InputStream readAsStream(Long id) throws StorageException {
+                InputStream in = super.readAsStream(id);
+                if (size(id) == 7L) {
+                    throw new StorageFileDamagedException(id);
+                }
+                return in;
+            }
+        };
+        damaged.save(1L, bytes("damaged"));
+        storage.setFilesizeStorage(damaged);
+
+        List<LogEntry> entries;
+        try (MemoryLogger memory = MemoryLogger.capture()) {
+            assertEquals(5L, storage.size(1L));
+            entries = memory.getEntries(GzipProxyStorage.class);
+        }
+
+        assertEquals("5", text(damaged.readAsStream(1L)), "the size is kept again");
+        for (LogEntry entry : entries) {
+            assertEquals(LogEntry.LogEntryLevel.WARN, entry.getLevel());
+            assertEquals("The size kept for the file 1 is damaged: it is found from the file again",
+                    entry.getFormattedMessage());
+        }
+        assertFalse(entries.isEmpty());
     }
 
     @Test

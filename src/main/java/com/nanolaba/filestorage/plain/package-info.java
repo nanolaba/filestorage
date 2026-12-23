@@ -1,7 +1,8 @@
 /**
- * Storages that keep every file as a file on disk: {@link com.nanolaba.filestorage.plain.FileStorage}, its statistics
+ * Storages on disk: {@link com.nanolaba.filestorage.plain.FileStorage} with a file for every id, its statistics
  * by day ({@link com.nanolaba.filestorage.plain.FileStorageInfo}), the layout of its files on disk
- * ({@link com.nanolaba.filestorage.plain.StorageLayout}) and {@link com.nanolaba.filestorage.plain.ReadOnlyFileStorage}
- * for a root this process only reads.
+ * ({@link com.nanolaba.filestorage.plain.StorageLayout}), {@link com.nanolaba.filestorage.plain.ReadOnlyFileStorage}
+ * for a root this process only reads, and {@link com.nanolaba.filestorage.plain.RecordStorage}, which keeps tiny files as
+ * records of a few large ones.
  */
 package com.nanolaba.filestorage.plain;

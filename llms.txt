@@ -1,6 +1,6 @@
 # FileStorage
 
-> Java 17+ library (`com.nanolaba:filestorage`, latest release 1.0.0) that keeps files by a `Long` id behind one interface, `IStorage`: `FileStorage` on disk (one file per id, `<root>/123/456/7.dt` for id 1234567), `MemoryStorage` in memory, `GzipProxyStorage` compressing over another storage, `ReadOnlyFileStorage` for a root another application writes. Atomic saves, staged saves for database transactions, SHA-256 of every save, statistics by day.
+> Java 17+ library (`com.nanolaba:filestorage`, latest release 1.0.0) that keeps files by a `Long` id behind one interface, `IStorage`: `FileStorage` on disk (one file per id, `<root>/123/456/7.dt` for id 1234567), `MemoryStorage` in memory, `GzipProxyStorage` compressing over another storage, `RecordStorage` for tiny values (fixed-size records in a few files), `ReadOnlyFileStorage` for a root another application writes. Atomic saves, staged saves for database transactions, SHA-256 of every save, statistics by day.
 
 Rules for code that uses it:
 
@@ -12,8 +12,9 @@ Rules for code that uses it:
 6. `readAsStream(id)` returns a stream the caller closes; `read(id, out)` leaves `out` open.
 7. `GzipProxyStorage.size()` is the uncompressed size; its `getStorageInfo()` totals are compressed bytes. Since 2.0 `size()` reads it from the end of the stored file; before 2.0, and for files of about 4 MB and more saved then, it decompresses unless you set a `filesizeStorage` (a `FileStorage` with extension `size`, e.g. in `<root>/filesizes`).
 8. Do not change `datafileExtension` or `maxSubdirNameLength` of an existing root: `init()` refuses a root whose `storage.properties` says otherwise.
-9. In tests use `MemoryStorage` or a `FileStorage` in a JUnit `@TempDir`.
-10. Logging goes through Nanolog. The library's `DEBUG` lines are off by default (its jar ships `META-INF/nanolog/levels.properties`, read by Nanolog 1.4.2+); `nanolog.level.com.nanolaba.filestorage=DEBUG` turns them on. Route the lines to SLF4J with `nanolog.logger=com.nanolaba.logging.Slf4jLogger`; the levels are then those of the SLF4J backend.
+9. For a small value per id, such as a hash, use `RecordStorage`: `recordSize` 32 holds up to 27 bytes, at most 256 holds 251; longer content is a `StorageException`. Ids should be mostly consecutive. A damaged record throws `StorageFileDamagedException`.
+10. In tests use `MemoryStorage` or a `FileStorage` in a JUnit `@TempDir`.
+11. Logging goes through Nanolog. The library's `DEBUG` lines are off by default (its jar ships `META-INF/nanolog/levels.properties`, read by Nanolog 1.4.2+); `nanolog.level.com.nanolaba.filestorage=DEBUG` turns them on. Route the lines to SLF4J with `nanolog.logger=com.nanolaba.logging.Slf4jLogger`; the levels are then those of the SLF4J backend.
 
 ## Docs
 

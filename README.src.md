@@ -21,16 +21,17 @@ ${widget:badge(type='license', value='Apache-2.0', url='https://www.apache.org/l
 # ${en:'FileStorage: files by a numeric id for Java', ru:'FileStorage: файлы по числовому id для Java'}
 
 ${name} is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,<!--en-->
-`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; or gzip-compressed over<!--en-->
-either. It is made for the attachments of an application whose database refers to them by id: a save<!--en-->
-never leaves a half-written file, a staged save follows a database transaction, every save reports<!--en-->
+`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed over<!--en-->
+either; or, for tiny values, as records of a few large files. It is made for the attachments of an<!--en-->
+application whose database refers to them by id: a save never leaves a half-written file,<!--en-->
+a staged save follows a database transaction, every save reports<!--en-->
 the SHA-256 of its content, and the storage can keep statistics by day of what it holds.<!--en-->
 ${name} — небольшая библиотека для Java 17, которая хранит файлы («блобы») по идентификатору `Long`<!--ru-->
 за одним интерфейсом `IStorage`: на диске, по файлу на id в дереве каталогов; в памяти, для тестов;<!--ru-->
-или в сжатом виде (gzip) поверх любого из них. Она сделана для вложений приложения, база данных которого<!--ru-->
-ссылается на них по id: сохранение никогда не оставляет недописанный файл, отложенное сохранение следует<!--ru-->
-за транзакцией базы, каждое сохранение возвращает SHA-256 содержимого, а хранилище может вести<!--ru-->
-статистику по дням: сколько в нём файлов и байтов.<!--ru-->
+в сжатом виде (gzip) поверх любого из них; или, для крошечных значений, записями в нескольких больших<!--ru-->
+файлах. Она сделана для вложений приложения, база данных которого ссылается на них по id: сохранение никогда<!--ru-->
+не оставляет недописанный файл, отложенное сохранение следует за транзакцией базы, каждое сохранение<!--ru-->
+возвращает SHA-256 содержимого, а хранилище может вести статистику по дням: сколько в нём файлов и байтов.<!--ru-->
 
 The files stay plain files: `<root>/123/456/7.dt` is the file with id 1234567, which `cp`, `rsync`<!--en-->
 and a backup copy as they are, and a gzip storage keeps standard `.gz` files that `zcat` reads.<!--en-->
@@ -43,8 +44,8 @@ ${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержан
 
 ## ${en:'Why FileStorage', ru:'Зачем нужен FileStorage'}
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
-- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `RecordStorage` packs tiny values into a few files, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
+- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `RecordStorage` складывает крошечные значения в несколько файлов, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.<!--en-->
 - **Сохранение — всё или ничего.** Файл пишется под временным именем рядом с целевым и переименовывается поверх него: читатель никогда не видит недописанный файл, а неудачное сохранение оставляет прежнюю версию. С `syncOnSave` (по умолчанию) данные оказываются на диске до переименования, поэтому и отключение питания не оставит под этим именем пустой файл.<!--ru-->
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.<!--en-->
@@ -189,6 +190,40 @@ the sizes that are there, and `size()` finds a missing one without keeping it.<!
 читает статистику, которую ведёт пишущее приложение. Как хранилище размеров `GzipProxyStorage` оно отдаёт<!--ru-->
 размеры, которые в нём есть, а недостающий `size()` находит, не записывая.<!--ru-->
 
+### RecordStorage
+
+A small value for every file, such as its hash, costs a `FileStorage` one more file of a disk block. A<!--en-->
+`RecordStorage` keeps the values as records of a fixed size in a few large files: 100,000 values of a few bytes with<!--en-->
+ids from 1,000,000 up take 3 files and 4 MB on ext4 instead of 110,012 files and directories and 430 MB, and<!--en-->
+listing their ids takes 5–9 ms instead of about half a second.<!--en-->
+Небольшое значение для каждого файла, например его хеш, в `FileStorage` стоит ещё одного файла в целый блок диска.<!--ru-->
+`RecordStorage` хранит значения записями постоянного размера в нескольких больших файлах: 100 000 значений по<!--ru-->
+несколько байтов с id от 1 000 000 занимают на ext4 3 файла и 4 МБ вместо 110 012 файлов и каталогов и 430 МБ,<!--ru-->
+а перечисление их id — 5–9 мс вместо примерно полусекунды.<!--ru-->
+
+${widget:import(path='${examples}/RecordsExample.java', region='records', wrap='true')}
+
+| ${en:'Setting', ru:'Настройка'} | ${en:'Default', ru:'По умолчанию'} | ${en:'What it does', ru:'Что делает'} |
+|---|---|---|
+| `rootDirectory` | | ${en:'The root of the storage, a directory of its own; required.', ru:'Корень хранилища, отдельный каталог; обязательна.'} |
+| `createRootDirectory` | `true` | ${en:'Whether `init()` creates a missing root.', ru:'Создаёт ли `init()` отсутствующий корень.'} |
+| `recordSize` | `32` | ${en:'The size of a record in bytes, a power of two from 8 to 256; the content may be 5 bytes shorter. Part of the format on disk.', ru:'Размер записи в байтах, степень двойки от 8 до 256; содержимое может быть на 5 байтов короче. Часть формата на диске.'} |
+| `recordsPerFile` | `65536` | ${en:'The number of consecutive ids in one file. Part of the format on disk.', ru:'Число идущих подряд id в одном файле. Часть формата на диске.'} |
+| `syncOnSave` | `true` | ${en:'Whether a save or a delete returns only once it is on the disk.', ru:'Возвращаются ли сохранение и удаление только после того, как изменение оказалось на диске.'} |
+
+- The place of a record follows from the id: with the defaults id 1,000,000 is in `<root>/15.rec`, the file of the ids from 983,040 to 1,048,575. The ids should be mostly consecutive, as those of a database sequence are: a file with a single record can take 2 MB. The space of a deleted value is used again by the same id only.<!--en-->
+- Место записи следует из id: по умолчанию id 1 000 000 лежит в `<root>/15.rec` — файле для id от 983 040 до 1 048 575. Поэтому id должны идти в основном подряд, как из последовательности базы данных: файл с единственной записью может занять 2 МБ. Место удалённого значения займёт только тот же id.<!--ru-->
+- A content that does not fit is refused with a `StorageException`, and the previous one stays.<!--en-->
+- Содержимое, которое не помещается, отвергается с `StorageException`, а прежнее остаётся.<!--ru-->
+- Every record has a checksum. A damaged one throws `StorageFileDamagedException` until it is saved again; `GzipProxyStorage` finds a damaged size from the file and keeps it again.<!--en-->
+- У каждой записи есть контрольная сумма. Повреждённая бросает `StorageFileDamagedException`, пока её не сохранят снова; повреждённый размер `GzipProxyStorage` находит по самому файлу и записывает заново.<!--ru-->
+- `init()` keeps the two sizes in `storage.properties` and refuses a root set up with others, or the root of a `FileStorage`. Versions before 2.0 do not have this storage.<!--en-->
+- `init()` записывает оба размера в `storage.properties` и отказывается открыть корень с другими размерами или корень `FileStorage`. В версиях до 2.0 этого хранилища нет.<!--ru-->
+- It also fits as the `filesizeStorage` of a `GzipProxyStorage`. Copy the sizes that a `FileStorage` keeps there into it with `forEachId()` and delete the old directory: an application that went back to it would read the old sizes of files replaced since.<!--en-->
+- Подходит и как `filesizeStorage` для `GzipProxyStorage`. Размеры, которые там хранит `FileStorage`, скопируйте в него через `forEachId()`, а старый каталог удалите: приложение, вернувшееся к нему, прочитало бы прежние размеры файлов, заменённых с тех пор.<!--ru-->
+- `getStorageInfo()` counts the records on every call; there is no history by day.<!--en-->
+- `getStorageInfo()` пересчитывает записи при каждом вызове; истории по дням нет.<!--ru-->
+
 ## ${en:'Saving', ru:'Сохранение'}
 
 `save(id, in)` replaces the file with this id and closes the input, whether it succeeds or not; if it<!--en-->
@@ -231,8 +266,8 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 - `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл можно заменить, пока его читают.<!--ru-->
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.<!--en-->
 - `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.<!--ru-->
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage` and `MemoryStorage` implement it.<!--en-->
-- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage` и `MemoryStorage`.<!--ru-->
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage` and `RecordStorage` implement it.<!--en-->
+- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage` и `RecordStorage`.<!--ru-->
 - `delete(id)` of a missing file does nothing.<!--en-->
 - `delete(id)` отсутствующего файла ничего не делает.<!--ru-->
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.<!--en-->
@@ -246,14 +281,15 @@ ${widget:import(path='${examples}/MaintenanceExample.java', region='cleanup', wr
 |---|---|
 | ${en:'A `null` id', ru:'id равен `null`'} | `NullPointerException` |
 | ${en:'Reading a file that is not there', ru:'Чтение отсутствующего файла'} | `StorageFileNotFoundException` |
+| ${en:'Reading a damaged record of a `RecordStorage`', ru:'Чтение повреждённой записи `RecordStorage`'} | `StorageFileDamagedException` |
 | ${en:'Any other failure, such as an I/O error', ru:'Любая другая ошибка, например ввода-вывода'} | `StorageException` |
 | ${en:'A method the storage does not support, such as `save` of a `ReadOnlyFileStorage`', ru:'Метод, который хранилище не поддерживает, например `save` у `ReadOnlyFileStorage`'} | `UnsupportedOperationException` |
-| ${en:'A `FileStorage` used before `init()`', ru:'`FileStorage` используется до `init()`'} | `IllegalStateException` |
+| ${en:'A `FileStorage` or `RecordStorage` used before `init()`', ru:'`FileStorage` или `RecordStorage` используется до `init()`'} | `IllegalStateException` |
 
-`StorageFileNotFoundException` extends `StorageException`, so a web layer can tell "no such file" (a 404)<!--en-->
+`StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)<!--en-->
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.<!--en-->
 `StorageException.getFileId()` names the file, or is `null` for a failure of the whole storage.<!--en-->
-`StorageFileNotFoundException` наследует `StorageException`, поэтому веб-слой отличает «нет такого файла» (404)<!--ru-->
+`StorageFileNotFoundException` и `StorageFileDamagedException` наследуют `StorageException`, поэтому веб-слой отличает «нет такого файла» (404)<!--ru-->
 от «хранилище сломалось» (500), не спрашивая сначала `isExists()`, ответ которого другой поток может сделать устаревшим.<!--ru-->
 `StorageException.getFileId()` называет файл или равен `null` для ошибки всего хранилища.<!--ru-->
 
@@ -269,6 +305,11 @@ another thread replaces the same file is retried for about two seconds.<!--en-->
 питания под этим именем лежит либо старое, либо новое содержимое. Windows не умеет сбрасывать каталог: там<!--ru-->
 само переименование может потеряться, и вернётся прежняя версия. Переименование, которое в Windows не удалось<!--ru-->
 из-за того, что другой поток заменяет тот же файл, повторяется около двух секунд.<!--ru-->
+
+A `RecordStorage` writes a record in place, inside one sector of the disk. A reader that meets a half-written<!--en-->
+record reads it again, and a save that fails puts the previous record back.<!--en-->
+`RecordStorage` пишет запись на её месте, внутри одного сектора диска. Читатель, который застал запись<!--ru-->
+недописанной, читает её ещё раз, а неудачное сохранение возвращает прежнюю.<!--ru-->
 
 ## ${en:'Statistics', ru:'Статистика'}
 
@@ -413,6 +454,7 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
 - ${en:'`GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.', ru:'`GzipProxyStorage.size()` читает размер из конца сохранённого файла, и `filesizeStorage` — ещё по файлу на каждый сохранённый — больше не нужен. Он по-прежнему используется для больших файлов старых версий.'}
+- ${en:'`RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.', ru:'`RecordStorage` хранит крошечные значения, например хеши, записями в нескольких больших файлах, а не по файлу на каждое.'}
 - ${en:'`IStorage.readTail()` reads the end of a file with its size.', ru:'`IStorage.readTail()` читает конец файла вместе с его размером.'}
 
 ${widget:endIf}

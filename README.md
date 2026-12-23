@@ -14,9 +14,10 @@
 # FileStorage: files by a numeric id for Java
 
 **FileStorage** is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,
-`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; or gzip-compressed over
-either. It is made for the attachments of an application whose database refers to them by id: a save
-never leaves a half-written file, a staged save follows a database transaction, every save reports
+`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed over
+either; or, for tiny values, as records of a few large files. It is made for the attachments of an
+application whose database refers to them by id: a save never leaves a half-written file,
+a staged save follows a database transaction, every save reports
 the SHA-256 of its content, and the storage can keep statistics by day of what it holds.
 
 The files stay plain files: `<root>/123/456/7.dt` is the file with id 1234567, which `cp`, `rsync`
@@ -33,6 +34,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 	- 4.2 [MemoryStorage](#memorystorage)
 	- 4.3 [GzipProxyStorage](#gzipproxystorage)
 	- 4.4 [ReadOnlyFileStorage](#readonlyfilestorage)
+	- 4.5 [RecordStorage](#recordstorage)
 - 5 [Saving](#saving)
 	- 5.1 [Content the application produces: write](#content-the-application-produces-write)
 	- 5.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
@@ -52,7 +54,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 
 ## Why FileStorage
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `RecordStorage` packs tiny values into a few files, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.
 - **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.
@@ -217,6 +219,44 @@ a missing root, checks the layout without writing it and starts no thread; `getS
 statistics the writing application keeps. As the filesize storage of a `GzipProxyStorage` it gives
 the sizes that are there, and `size()` finds a missing one without keeping it.
 
+### RecordStorage
+
+A small value for every file, such as its hash, costs a `FileStorage` one more file of a disk block. A
+`RecordStorage` keeps the values as records of a fixed size in a few large files: 100,000 values of a few bytes with
+ids from 1,000,000 up take 3 files and 4 MB on ext4 instead of 110,012 files and directories and 430 MB, and
+listing their ids takes 5–9 ms instead of about half a second.
+
+```java
+RecordStorage hashes = new RecordStorage();
+hashes.setRootDirectory(root.resolve("hashes").toString());
+hashes.setRecordSize(64);                          // up to 59 bytes; 32 bytes hold up to 27
+hashes.init();
+
+SaveResult saved = files.save(1234567L, input);
+byte[] sha256 = HexFormat.of().parseHex(saved.getSha256());
+hashes.save(1234567L, new ByteArrayInputStream(sha256));   // a record of <root>/hashes/18.rec
+
+byte[] expected;
+try (InputStream in = hashes.readAsStream(1234567L)) {
+    expected = in.readAllBytes();
+}
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `rootDirectory` | | The root of the storage, a directory of its own; required. |
+| `createRootDirectory` | `true` | Whether `init()` creates a missing root. |
+| `recordSize` | `32` | The size of a record in bytes, a power of two from 8 to 256; the content may be 5 bytes shorter. Part of the format on disk. |
+| `recordsPerFile` | `65536` | The number of consecutive ids in one file. Part of the format on disk. |
+| `syncOnSave` | `true` | Whether a save or a delete returns only once it is on the disk. |
+
+- The place of a record follows from the id: with the defaults id 1,000,000 is in `<root>/15.rec`, the file of the ids from 983,040 to 1,048,575. The ids should be mostly consecutive, as those of a database sequence are: a file with a single record can take 2 MB. The space of a deleted value is used again by the same id only.
+- A content that does not fit is refused with a `StorageException`, and the previous one stays.
+- Every record has a checksum. A damaged one throws `StorageFileDamagedException` until it is saved again; `GzipProxyStorage` finds a damaged size from the file and keeps it again.
+- `init()` keeps the two sizes in `storage.properties` and refuses a root set up with others, or the root of a `FileStorage`. Versions before 2.0 do not have this storage.
+- It also fits as the `filesizeStorage` of a `GzipProxyStorage`. Copy the sizes that a `FileStorage` keeps there into it with `forEachId()` and delete the old directory: an application that went back to it would read the old sizes of files replaced since.
+- `getStorageInfo()` counts the records on every call; there is no history by day.
+
 ## Saving
 
 `save(id, in)` replaces the file with this id and closes the input, whether it succeeds or not; if it
@@ -268,7 +308,7 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 
 - `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file may be replaced while it is read.
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage` and `MemoryStorage` implement it.
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage` and `RecordStorage` implement it.
 - `delete(id)` of a missing file does nothing.
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.
 
@@ -290,11 +330,12 @@ for (Long id : orphans) {
 |---|---|
 | A `null` id | `NullPointerException` |
 | Reading a file that is not there | `StorageFileNotFoundException` |
+| Reading a damaged record of a `RecordStorage` | `StorageFileDamagedException` |
 | Any other failure, such as an I/O error | `StorageException` |
 | A method the storage does not support, such as `save` of a `ReadOnlyFileStorage` | `UnsupportedOperationException` |
-| A `FileStorage` used before `init()` | `IllegalStateException` |
+| A `FileStorage` or `RecordStorage` used before `init()` | `IllegalStateException` |
 
-`StorageFileNotFoundException` extends `StorageException`, so a web layer can tell "no such file" (a 404)
+`StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.
 `StorageException.getFileId()` names the file, or is `null` for a failure of the whole storage.
 
@@ -305,6 +346,9 @@ With `syncOnSave` the data is forced to the disk before the rename and the direc
 a power loss the name holds either the old or the new content. Windows cannot force a directory: there
 the rename itself may be lost, giving the previous version back. A rename that fails on Windows because
 another thread replaces the same file is retried for about two seconds.
+
+A `RecordStorage` writes a record in place, inside one sector of the disk. A reader that meets a half-written
+record reads it again, and a save that fails puts the previous record back.
 
 ## Statistics
 
@@ -446,6 +490,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 **2.0-SNAPSHOT** (in development)
 
 - `GzipProxyStorage.size()` reads the size from the end of the stored file and needs no `filesizeStorage`, which used to be one more file for every stored one. It is still used for the large files of older versions.
+- `RecordStorage` keeps tiny values, such as hashes, as records in a few large files instead of a file for each.
 - `IStorage.readTail()` reads the end of a file with its size.
 
 **1.0.0**

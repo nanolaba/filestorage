@@ -82,10 +82,8 @@ public final class StorageLayout {
      * @throws IOException if the file can't be read, lacks a key or holds a length that is not a number
      */
     public static StorageLayout read(Path root) throws IOException {
-        Properties properties = new Properties();
-        try (InputStream in = Files.newInputStream(root.resolve(FILENAME))) {
-            properties.load(in);
-        } catch (NoSuchFileException e) {
+        Properties properties = load(root);
+        if (properties == null) {
             return null;
         }
         String extension = properties.getProperty(DATAFILE_EXTENSION);
@@ -111,6 +109,26 @@ public final class StorageLayout {
         Properties properties = new Properties();
         properties.setProperty(DATAFILE_EXTENSION, datafileExtension);
         properties.setProperty(MAX_SUBDIR_NAME_LENGTH, String.valueOf(maxSubdirNameLength));
+        store(root, properties);
+    }
+
+    /**
+     * What {@link #FILENAME} of a root holds, whichever storage wrote it, or {@code null} if there is no such file.
+     */
+    static Properties load(Path root) throws IOException {
+        Properties properties = new Properties();
+        try (InputStream in = Files.newInputStream(root.resolve(FILENAME))) {
+            properties.load(in);
+        } catch (NoSuchFileException e) {
+            return null;
+        }
+        return properties;
+    }
+
+    /**
+     * Writes {@link #FILENAME} of a root, whole or not at all.
+     */
+    static void store(Path root, Properties properties) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         properties.store(bytes, "The layout of the files of this storage: change it only with the files");
 

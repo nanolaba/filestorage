@@ -3,7 +3,8 @@
  * what a save returns, the statistics of a storage and its exceptions.
  * <p>
  * The storages are in the subpackages: {@link com.nanolaba.filestorage.plain.FileStorage} keeps every file as a file
- * on disk, {@link com.nanolaba.filestorage.plain.ReadOnlyFileStorage} reads a root another process writes,
+ * on disk, {@link com.nanolaba.filestorage.plain.RecordStorage} keeps tiny ones as records of a few files,
+ * {@link com.nanolaba.filestorage.plain.ReadOnlyFileStorage} reads a root another process writes,
  * {@link com.nanolaba.filestorage.gzip.GzipProxyStorage} keeps the files gzip-compressed in another storage and
  * {@link com.nanolaba.filestorage.memory.MemoryStorage} keeps them in memory.
  */

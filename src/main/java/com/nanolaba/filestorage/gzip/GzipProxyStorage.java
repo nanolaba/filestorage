@@ -5,6 +5,7 @@ import com.nanolaba.filestorage.IStorageInfo;
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.StorageFileDamagedException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.util.HashingOutputStream;
 import com.nanolaba.filestorage.util.IdLocks;
@@ -158,7 +159,8 @@ public class GzipProxyStorage implements IStorage {
      * the end of the files, so that it doesn't decompress them each time; optional, {@code null} by default. These
      * are the files of about 4 MB and more saved by versions before 2.0 and all the files of an original storage that
      * can't {@link IStorage#readTail read the end of a file}. A save deletes the size of the version it replaces, so
-     * an application can go back to an older version, which reads the sizes from here only.
+     * an application can go back to an older version, which reads the sizes from here only. A
+     * {@link com.nanolaba.filestorage.plain.RecordStorage} keeps them in a few files, not in one for each.
      * <p>
      * Over a read-only root it may be read-only too: then {@code size()} finds a missing size by decompressing and
      * doesn't keep it. This storage neither initializes nor closes it.
@@ -478,6 +480,9 @@ public class GzipProxyStorage implements IStorage {
             return Long.parseLong(new String(in.readAllBytes(), StandardCharsets.US_ASCII).trim());
         } catch (StorageFileNotFoundException e) {
             // Deleted by a save running meanwhile, which keeps the new size under the lock.
+            return null;
+        } catch (StorageFileDamagedException e) {
+            LOG.warn("The size kept for the file {} is damaged: it is found from the file again", id);
             return null;
         } catch (NumberFormatException e) {
             return null;
