@@ -22,14 +22,14 @@ ${widget:badge(type='license', value='Apache-2.0', url='https://www.apache.org/l
 
 ${name} is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,<!--en-->
 `IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed or<!--en-->
-encrypted over either; with equal files stored once; or, for tiny values, as records of a few large files. It is made<!--en-->
+encrypted over either; with equal files stored once; or, for small files and tiny values, packed into a few large files. It is made<!--en-->
 for the attachments of an application whose database refers to them by id: a save never leaves a half-written file,<!--en-->
 a staged save follows a database transaction, every save reports<!--en-->
 the SHA-256 of its content, and the storage can keep statistics by day of what it holds.<!--en-->
 ${name} — небольшая библиотека для Java 17, которая хранит файлы («блобы») по идентификатору `Long`<!--ru-->
 за одним интерфейсом `IStorage`: на диске, по файлу на id в дереве каталогов; в памяти, для тестов;<!--ru-->
 в сжатом (gzip) или зашифрованном виде поверх любого из них; так, что одинаковые файлы лежат один раз; или, для<!--ru-->
-крошечных значений, записями в нескольких больших файлах. Она сделана для вложений приложения, база данных которого ссылается на них по id: сохранение никогда<!--ru-->
+небольших файлов и крошечных значений, внутри нескольких больших файлов. Она сделана для вложений приложения, база данных которого ссылается на них по id: сохранение никогда<!--ru-->
 не оставляет недописанный файл, отложенное сохранение следует за транзакцией базы, каждое сохранение<!--ru-->
 возвращает SHA-256 содержимого, а хранилище может вести статистику по дням: сколько в нём файлов и байтов.<!--ru-->
 
@@ -44,8 +44,8 @@ ${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержан
 
 ## ${en:'Why FileStorage', ru:'Зачем нужен FileStorage'}
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `DeduplicatingStorage` stores equal files once, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
-- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `EncryptedProxyStorage` шифрует, `RecordStorage` складывает крошечные значения в несколько файлов, `DeduplicatingStorage` хранит одинаковые файлы один раз, `FallbackStorage` переводит работающее приложение с одного хранилища на другое, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `PackStorage` packs small files into a few large ones, `DeduplicatingStorage` stores equal files once, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
+- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `EncryptedProxyStorage` шифрует, `RecordStorage` складывает крошечные значения в несколько файлов, `PackStorage` — небольшие файлы в несколько больших, `DeduplicatingStorage` хранит одинаковые файлы один раз, `FallbackStorage` переводит работающее приложение с одного хранилища на другое, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.<!--en-->
 - **Сохранение — всё или ничего.** Файл пишется под временным именем рядом с целевым и переименовывается поверх него: читатель никогда не видит недописанный файл, а неудачное сохранение оставляет прежнюю версию. С `syncOnSave` (по умолчанию) данные оказываются на диске до переименования, поэтому и отключение питания не оставит под этим именем пустой файл.<!--ru-->
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.<!--en-->
@@ -270,6 +270,73 @@ ${widget:import(path='${examples}/RecordsExample.java', region='records', wrap='
 - `getStorageInfo()` counts the records on every call; there is no history by day.<!--en-->
 - `getStorageInfo()` пересчитывает записи при каждом вызове; истории по дням нет.<!--ru-->
 
+### PackStorage
+
+A small file costs a `FileStorage` a file of at least one disk block, and often a directory. A `PackStorage` keeps<!--en-->
+files of up to 1 MB one after another in a few large ones, for thumbnails, signatures, letters or JSON; larger files<!--en-->
+go to another storage. The ids may be any, unlike those of a `RecordStorage`. 100,000 files of 2 to 6 KB with ids<!--en-->
+from 1,000,000 up take 7 files and 408 MB on ext4 instead of 110,012 files and directories and 646 MB, and listing<!--en-->
+their ids takes about 50 ms instead of half a second.<!--en-->
+Небольшой файл стоит `FileStorage` файла хотя бы в один блок диска, а часто и каталога. `PackStorage` хранит файлы<!--ru-->
+до 1 МБ один за другим в нескольких больших — для миниатюр, подписей, писем или JSON; файлы крупнее уходят в другое<!--ru-->
+хранилище. Id, в отличие от `RecordStorage`, могут быть любыми. 100 000 файлов по 2–6 КБ с id от 1 000 000 занимают<!--ru-->
+на ext4 7 файлов и 408 МБ вместо 110 012 файлов и каталогов и 646 МБ, а перечисление их id — около 50 мс вместо<!--ru-->
+полусекунды.<!--ru-->
+
+${widget:import(path='${examples}/PackExample.java', region='pack', wrap='true')}
+
+```
+<root>/
+├── 000001.pack            ${en:'a segment: 256 MB of files; it never changes once it is full', ru:'сегмент: 256 МБ файлов; заполненный больше не меняется'}
+├── 000001.idx             ${en:'the list of the files in it, to open the storage quickly', ru:'список файлов в нём, чтобы хранилище быстро открывалось'}
+├── 000002.pack            ${en:'the last segment, where files are saved', ru:'последний сегмент, куда сохраняются файлы'}
+├── storage.lock           ${en:'locked while the storage is open', ru:'заблокирован, пока хранилище открыто'}
+└── storage.properties
+```
+
+| ${en:'Setting', ru:'Настройка'} | ${en:'Default', ru:'По умолчанию'} | ${en:'What it does', ru:'Что делает'} |
+|---|---|---|
+| `rootDirectory` | | ${en:'The root of the storage, a directory of its own; required.', ru:'Корень хранилища, отдельный каталог; обязательна.'} |
+| `createRootDirectory` | `true` | ${en:'Whether `init()` creates a missing root.', ru:'Создаёт ли `init()` отсутствующий корень.'} |
+| `largeStorage` | | ${en:'The storage of the files that are too large to be packed, usually a `FileStorage` with a root of its own. Without it a larger file is refused with a `StorageException`.', ru:'Хранилище файлов, которые слишком велики для упаковки, обычно `FileStorage` со своим корнем. Без него файл крупнее отвергается с `StorageException`.'} |
+| `maxPackedSize` | `1048576` | ${en:'The size in bytes of the largest packed file, up to 64 MB. Such a file is in memory while it is saved or read.', ru:'Размер в байтах самого большого упакованного файла, до 64 МБ. Такой файл целиком в памяти, пока его сохраняют или читают.'} |
+| `segmentSize` | `268435456` | ${en:'The size in bytes at which a segment is full, up to 1 GB.', ru:'Размер в байтах, при котором сегмент заполнен, до 1 ГБ.'} |
+| `syncOnSave` | `true` | ${en:'Whether a save or a delete returns only once it is on the disk.', ru:'Возвращаются ли сохранение и удаление только после того, как изменение оказалось на диске.'} |
+
+- **One instance in one process has the root open**, for reading too: `init()` locks it and refuses it to anybody else. A `ReadOnlyFileStorage` can't read it. Close the storage in the end; Spring does it by itself. A process that is killed loses nothing that was saved: the next `init()` reads the last segment again.<!--en-->
+- **Корень открыт у одного экземпляра в одном процессе**, даже только для чтения: `init()` блокирует его и отказывает всем остальным. `ReadOnlyFileStorage` его не читает. В конце хранилище нужно закрыть; Spring делает это сам. Убитый процесс не теряет ничего из сохранённого: следующий `init()` перечитает последний сегмент.<!--ru-->
+- **Call `rebuild()` regularly**, say every night: a delete or a replace leaves the old content where it is. `rebuild()` copies the files out of every segment that is more than half garbage and deletes the segment, while files are saved and read. It needs free space for the copies, at most half a segment at a time.<!--en-->
+- **Регулярно вызывайте `rebuild()`**, например каждую ночь: удаление и замена оставляют старое содержимое на месте. `rebuild()` копирует файлы из каждого сегмента, где мусора больше половины, и удаляет этот сегмент; файлы в это время можно сохранять и читать. Для копий нужно свободное место, не больше половины сегмента за раз.<!--ru-->
+- **Back up the root with any tool, but not while `rebuild()` runs:** a file could move from a segment that is not copied yet into one that is. A full segment never changes, so an incremental backup copies only the new ones. Leave out `storage.lock`, which Windows lets nobody read while the storage is open; the `.idx` files may be missing too.<!--en-->
+- **Корень копируется в резервную копию чем угодно, но не во время `rebuild()`:** файл мог бы переехать из сегмента, который ещё не скопирован, в уже скопированный. Заполненный сегмент не меняется, поэтому инкрементальная копия берёт только новые. Файл `storage.lock` пропускайте: в Windows его никто не прочитает, пока хранилище открыто; файлов `.idx` тоже может не быть.<!--ru-->
+- Every file has a checksum, checked at every read: a damaged one throws `StorageFileDamagedException` until it is saved again, and `rebuild()` leaves its segment alone.<!--en-->
+- У каждого файла есть контрольная сумма, и она проверяется при каждом чтении: повреждённый бросает `StorageFileDamagedException`, пока его не сохранят снова, а его сегмент `rebuild()` не трогает.<!--ru-->
+- The index of the files is in memory, 30 to 60 bytes for each, and about as much again for each file in the last segment.<!--en-->
+- Saves with `syncOnSave` go to the disk one at a time: in the same measurement one thread saved about twice as fast as to a `FileStorage`, but eight threads about half as fast. For a mass import turn `syncOnSave` off.<!--en-->
+- Индекс файлов лежит в памяти, по 30–60 байтов на каждый, и ещё примерно столько же на каждый файл последнего сегмента.<!--ru-->
+- Сохранения с `syncOnSave` идут на диск по одному: в том же измерении один поток сохранял примерно вдвое быстрее, чем в `FileStorage`, а восемь потоков — примерно вдвое медленнее. Для массовой загрузки отключите `syncOnSave`.<!--ru-->
+- Under a `GzipProxyStorage` or an `EncryptedProxyStorage` the size after compression or encryption decides whether a file is packed.<!--en-->
+- Под `GzipProxyStorage` или `EncryptedProxyStorage` решает размер после сжатия или шифрования.<!--ru-->
+- `getStorageInfo()` adds up the packed files and those of the `largeStorage`; there is no history by day. Versions up to 1.1 do not have this storage.<!--en-->
+- `getStorageInfo()` складывает упакованные файлы и файлы `largeStorage`; истории по дням нет. В версиях по 1.1 включительно этого хранилища нет.<!--ru-->
+
+`cp` finds no separate files here, so `PackExport` takes them out of a root that nobody has open, such as a backup. It<!--en-->
+only reads, and works on a disk mounted for reading only. `exportAll(target)` takes all packed files:<!--en-->
+Отдельных файлов для `cp` здесь нет, поэтому из корня, который никем не открыт, например из резервной копии, их<!--ru-->
+достаёт `PackExport`. Он только читает и работает с диском, подключённым лишь для чтения. `exportAll(target)` достаёт<!--ru-->
+все упакованные файлы:<!--ru-->
+
+${widget:import(path='${examples}/PackExample.java', region='export', wrap='true')}
+
+${en:'Or from the command line, all packed files or those with the ids given:', ru:'Или из командной строки — все упакованные файлы или только с указанными id:'}
+
+```
+java -cp filestorage.jar:nanolog.jar com.nanolaba.filestorage.plain.PackExport <root> <target> [id ...]
+```
+
+To move between a `FileStorage` and a `PackStorage`, in either direction, use a [`FallbackStorage`](#moving-a-running-application-to-another-storage).<!--en-->
+Переехать с `FileStorage` на `PackStorage` или обратно помогает [`FallbackStorage`](#перевод-работающего-приложения-на-другое-хранилище).<!--ru-->
+
 ### DeduplicatingStorage
 
 ${en:'Stores equal files once: a content is kept under its SHA-256, and an id only refers to it. For files that come again and again, such as a form or a scan attached to many letters:', ru:'Хранит одинаковые файлы один раз: содержимое лежит под своим SHA-256, а id только ссылается на него. Для файлов, которые приходят снова и снова, например бланка или скана, приложенного ко многим письмам:'}
@@ -347,8 +414,8 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 - `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл в `FileStorage` нельзя заменить, пока открыт его поток: сохранение повторяет попытки около двух секунд и завершается ошибкой, поэтому закрывайте потоки сразу.<!--ru-->
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.<!--en-->
 - `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.<!--ru-->
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.<!--en-->
-- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage`, `DeduplicatingStorage` и в `EncryptedProxyStorage` поверх любого из них.<!--ru-->
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.<!--en-->
+- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage` и в `EncryptedProxyStorage` поверх любого из них.<!--ru-->
 - `delete(id)` of a missing file does nothing.<!--en-->
 - `delete(id)` отсутствующего файла ничего не делает.<!--ru-->
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.<!--en-->
@@ -362,12 +429,13 @@ ${widget:import(path='${examples}/MaintenanceExample.java', region='cleanup', wr
 |---|---|
 | ${en:'A `null` id', ru:'id равен `null`'} | `NullPointerException` |
 | ${en:'Reading a file that is not there', ru:'Чтение отсутствующего файла'} | `StorageFileNotFoundException` |
-| ${en:'Reading a damaged record of a `RecordStorage`', ru:'Чтение повреждённой записи `RecordStorage`'} | `StorageFileDamagedException` |
+| ${en:'Reading a damaged record of a `RecordStorage`, or a damaged packed file of a `PackStorage`', ru:'Чтение повреждённой записи `RecordStorage` или повреждённого упакованного файла `PackStorage`'} | `StorageFileDamagedException` |
+| ${en:'Saving a file over `maxPackedSize` to a `PackStorage` without a `largeStorage`', ru:'Сохранение файла больше `maxPackedSize` в `PackStorage` без `largeStorage`'} | `StorageException` |
 | ${en:'Reading a file of a `DeduplicatingStorage` whose content is missing or has another size', ru:'Чтение файла `DeduplicatingStorage`, у которого пропало содержимое или изменился его размер'} | `StorageFileDamagedException` |
 | ${en:'Reading a file of an `EncryptedProxyStorage` that was changed on the disk', ru:'Чтение файла `EncryptedProxyStorage`, который изменили на диске'} | ${en:'`StorageFileDamagedException`, or an `IOException` of the stream', ru:'`StorageFileDamagedException` или `IOException` потока'} |
 | ${en:'Any other failure, such as an I/O error', ru:'Любая другая ошибка, например ввода-вывода'} | `StorageException` |
 | ${en:'A method the storage does not support, such as `save` of a `ReadOnlyFileStorage`', ru:'Метод, который хранилище не поддерживает, например `save` у `ReadOnlyFileStorage`'} | `UnsupportedOperationException` |
-| ${en:'Any storage but `MemoryStorage` and `GzipProxyStorage` used before `init()`', ru:'Любое хранилище, кроме `MemoryStorage` и `GzipProxyStorage`, используется до `init()`'} | `IllegalStateException` |
+| ${en:'Any storage but `MemoryStorage` and `GzipProxyStorage` used before `init()`, or a `PackStorage` after `close()`', ru:'Любое хранилище, кроме `MemoryStorage` и `GzipProxyStorage`, используется до `init()`, или `PackStorage` — после `close()`'} | `IllegalStateException` |
 
 `StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)<!--en-->
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.<!--en-->
@@ -393,6 +461,11 @@ A `RecordStorage` writes a record in place, inside one sector of the disk. A rea
 record reads it again, and a save that fails puts the previous record back.<!--en-->
 `RecordStorage` пишет запись на её месте, внутри одного сектора диска. Читатель, который застал запись<!--ru-->
 недописанной, читает её ещё раз, а неудачное сохранение возвращает прежнюю.<!--ru-->
+
+A `PackStorage` only adds to the end of the last segment. A save that a crash cut off is dropped at the next<!--en-->
+`init()`, with a warning in the log, and the previous version stays.<!--en-->
+`PackStorage` только дописывает в конец последнего сегмента. Сохранение, которое оборвал сбой, следующий `init()`<!--ru-->
+отбрасывает с предупреждением в логе, и остаётся прежняя версия.<!--ru-->
 
 ## ${en:'Statistics', ru:'Статистика'}
 
@@ -567,6 +640,8 @@ ${en:'JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).', ru:'Нужен 
 
 ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
+
+- ${en:'`PackStorage` keeps many small files in a few large ones, and `PackExport` takes them out of a backup.', ru:'`PackStorage` хранит множество небольших файлов в нескольких больших, а `PackExport` достаёт их из резервной копии.'}
 
 ${widget:endIf}
 **1.1**

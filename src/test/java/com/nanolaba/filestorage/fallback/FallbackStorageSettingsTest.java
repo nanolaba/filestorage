@@ -6,6 +6,7 @@ import com.nanolaba.filestorage.gzip.GzipProxyStorage;
 import com.nanolaba.filestorage.memory.MemoryStorage;
 import com.nanolaba.filestorage.plain.DeduplicatingStorage;
 import com.nanolaba.filestorage.plain.FileStorage;
+import com.nanolaba.filestorage.plain.PackStorage;
 import com.nanolaba.filestorage.plain.RecordStorage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -140,6 +141,33 @@ class FallbackStorageSettingsTest {
         refused(gzipOver(files(root, "dt")), files(root, "dt"));
         refused(records(tempDir.resolve("records")), records(tempDir.resolve("records")));
         refused(deduplicating(tempDir.resolve("contents"), null), deduplicating(tempDir.resolve("contents"), null));
+    }
+
+    /**
+     * Its larger files are part of it: with the old storage as the storage of the larger files, a save there would be
+     * deleted as its own previous version.
+     */
+    @Test
+    void theLargerFilesOfAPackStorageOnTheOtherSideAreRefused() throws Exception {
+        FileStorage files = files(tempDir.resolve("files"), "dt");
+        try (PackStorage pack = new PackStorage(); PackStorage alone = new PackStorage()) {
+            pack.setRootDirectory(tempDir.resolve("pack").toString());
+            pack.setLargeStorage(gzipOver(files));
+            pack.init();
+            alone.setRootDirectory(tempDir.resolve("alone").toString());
+            alone.init();
+
+            refused(pack, files);
+            refused(files(tempDir.resolve("files"), "dt"), pack);
+            refused(pack, pack);
+            refused(files(tempDir.resolve("alone/../files"), "dt"), pack);
+            fallback(pack, alone);
+            fallback(alone, files);
+
+            FileStorage sameRoot = new FileStorage();
+            sameRoot.setRootDirectory(tempDir.resolve("alone").toString());
+            refused(alone, sameRoot);
+        }
     }
 
     /**

@@ -9,9 +9,9 @@
     <name>Nanolaba FileStorage</name>
     <url>https://github.com/nanolaba/filestorage</url>
     <description>A small Java 17 library that keeps files by a numeric id: on disk, one file per id under a directory
-        tree, in memory, gzip-compressed or encrypted, with equal files stored once. Atomic saves that never leave a
-        half-written file, staged saves that follow a database transaction, SHA-256 of every save, and daily statistics
-        of files, bytes and free space.
+        tree, in memory, gzip-compressed or encrypted, with equal files stored once or small ones packed into a few
+        large files. Atomic saves that never leave a half-written file, staged saves that follow a database transaction,
+        SHA-256 of every save, and daily statistics of files, bytes and free space.
     </description>
 
     <version>2.0-SNAPSHOT</version>

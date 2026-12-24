@@ -99,8 +99,11 @@ final class RecordingChannel extends FileChannel {
         throw new UnsupportedOperationException();
     }
 
+    /**
+     * As if another process had the lock.
+     */
     @Override
     public FileLock tryLock(long position, long size, boolean shared) {
-        throw new UnsupportedOperationException();
+        return null;
     }
 }

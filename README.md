@@ -15,7 +15,7 @@
 
 **FileStorage** is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,
 `IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed or
-encrypted over either; with equal files stored once; or, for tiny values, as records of a few large files. It is made
+encrypted over either; with equal files stored once; or, for small files and tiny values, packed into a few large files. It is made
 for the attachments of an application whose database refers to them by id: a save never leaves a half-written file,
 a staged save follows a database transaction, every save reports
 the SHA-256 of its content, and the storage can keep statistics by day of what it holds.
@@ -36,7 +36,8 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 	- 4.4 [EncryptedProxyStorage](#encryptedproxystorage)
 	- 4.5 [ReadOnlyFileStorage](#readonlyfilestorage)
 	- 4.6 [RecordStorage](#recordstorage)
-	- 4.7 [DeduplicatingStorage](#deduplicatingstorage)
+	- 4.7 [PackStorage](#packstorage)
+	- 4.8 [DeduplicatingStorage](#deduplicatingstorage)
 - 5 [Saving](#saving)
 	- 5.1 [Content the application produces: write](#content-the-application-produces-write)
 	- 5.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
@@ -57,7 +58,7 @@ and a backup copy as they are, and a gzip storage keeps standard `.gz` files tha
 
 ## Why FileStorage
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `DeduplicatingStorage` stores equal files once, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
+- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `PackStorage` packs small files into a few large ones, `DeduplicatingStorage` stores equal files once, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.
 - **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.
@@ -317,6 +318,74 @@ try (InputStream in = hashes.readAsStream(1234567L)) {
 - It also fits as the `filesizeStorage` of a `GzipProxyStorage`. Copy the sizes that a `FileStorage` keeps there into it with `forEachId()` and delete the old directory: an application that went back to it would read the old sizes of files replaced since.
 - `getStorageInfo()` counts the records on every call; there is no history by day.
 
+### PackStorage
+
+A small file costs a `FileStorage` a file of at least one disk block, and often a directory. A `PackStorage` keeps
+files of up to 1 MB one after another in a few large ones, for thumbnails, signatures, letters or JSON; larger files
+go to another storage. The ids may be any, unlike those of a `RecordStorage`. 100,000 files of 2 to 6 KB with ids
+from 1,000,000 up take 7 files and 408 MB on ext4 instead of 110,012 files and directories and 646 MB, and listing
+their ids takes about 50 ms instead of half a second.
+
+```java
+FileStorage large = new FileStorage();
+large.setRootDirectory(dir.resolve("large").toString());
+large.init();
+
+try (PackStorage storage = new PackStorage()) {
+    storage.setRootDirectory(root.toString());
+    storage.setLargeStorage(large);
+    storage.init();
+
+    storage.save(1L, content(3_000));        // into <root>/000001.pack
+    storage.save(2L, content(3_000_000));    // more than 1 MB: into large
+
+    storage.rebuild();                       // every night: gives back the space of deleted files
+}
+```
+
+```
+<root>/
+├── 000001.pack            a segment: 256 MB of files; it never changes once it is full
+├── 000001.idx             the list of the files in it, to open the storage quickly
+├── 000002.pack            the last segment, where files are saved
+├── storage.lock           locked while the storage is open
+└── storage.properties
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `rootDirectory` | | The root of the storage, a directory of its own; required. |
+| `createRootDirectory` | `true` | Whether `init()` creates a missing root. |
+| `largeStorage` | | The storage of the files that are too large to be packed, usually a `FileStorage` with a root of its own. Without it a larger file is refused with a `StorageException`. |
+| `maxPackedSize` | `1048576` | The size in bytes of the largest packed file, up to 64 MB. Such a file is in memory while it is saved or read. |
+| `segmentSize` | `268435456` | The size in bytes at which a segment is full, up to 1 GB. |
+| `syncOnSave` | `true` | Whether a save or a delete returns only once it is on the disk. |
+
+- **One instance in one process has the root open**, for reading too: `init()` locks it and refuses it to anybody else. A `ReadOnlyFileStorage` can't read it. Close the storage in the end; Spring does it by itself. A process that is killed loses nothing that was saved: the next `init()` reads the last segment again.
+- **Call `rebuild()` regularly**, say every night: a delete or a replace leaves the old content where it is. `rebuild()` copies the files out of every segment that is more than half garbage and deletes the segment, while files are saved and read. It needs free space for the copies, at most half a segment at a time.
+- **Back up the root with any tool, but not while `rebuild()` runs:** a file could move from a segment that is not copied yet into one that is. A full segment never changes, so an incremental backup copies only the new ones. Leave out `storage.lock`, which Windows lets nobody read while the storage is open; the `.idx` files may be missing too.
+- Every file has a checksum, checked at every read: a damaged one throws `StorageFileDamagedException` until it is saved again, and `rebuild()` leaves its segment alone.
+- The index of the files is in memory, 30 to 60 bytes for each, and about as much again for each file in the last segment.
+- Saves with `syncOnSave` go to the disk one at a time: in the same measurement one thread saved about twice as fast as to a `FileStorage`, but eight threads about half as fast. For a mass import turn `syncOnSave` off.
+- Under a `GzipProxyStorage` or an `EncryptedProxyStorage` the size after compression or encryption decides whether a file is packed.
+- `getStorageInfo()` adds up the packed files and those of the `largeStorage`; there is no history by day. Versions up to 1.1 do not have this storage.
+
+`cp` finds no separate files here, so `PackExport` takes them out of a root that nobody has open, such as a backup. It
+only reads, and works on a disk mounted for reading only. `exportAll(target)` takes all packed files:
+
+```java
+PackExport export = new PackExport(root);    // the root in a backup, for instance
+export.export(1L, target);                   // to <target>/1
+```
+
+Or from the command line, all packed files or those with the ids given:
+
+```
+java -cp filestorage.jar:nanolog.jar com.nanolaba.filestorage.plain.PackExport <root> <target> [id ...]
+```
+
+To move between a `FileStorage` and a `PackStorage`, in either direction, use a [`FallbackStorage`](#moving-a-running-application-to-another-storage).
+
 ### DeduplicatingStorage
 
 Stores equal files once: a content is kept under its SHA-256, and an id only refers to it. For files that come again and again, such as a form or a scan attached to many letters:
@@ -421,7 +490,7 @@ to its target; the next walk of the tree deletes it once it is older than `tempo
 
 - `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.
 - `delete(id)` of a missing file does nothing.
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.
 
@@ -443,12 +512,13 @@ for (Long id : orphans) {
 |---|---|
 | A `null` id | `NullPointerException` |
 | Reading a file that is not there | `StorageFileNotFoundException` |
-| Reading a damaged record of a `RecordStorage` | `StorageFileDamagedException` |
+| Reading a damaged record of a `RecordStorage`, or a damaged packed file of a `PackStorage` | `StorageFileDamagedException` |
+| Saving a file over `maxPackedSize` to a `PackStorage` without a `largeStorage` | `StorageException` |
 | Reading a file of a `DeduplicatingStorage` whose content is missing or has another size | `StorageFileDamagedException` |
 | Reading a file of an `EncryptedProxyStorage` that was changed on the disk | `StorageFileDamagedException`, or an `IOException` of the stream |
 | Any other failure, such as an I/O error | `StorageException` |
 | A method the storage does not support, such as `save` of a `ReadOnlyFileStorage` | `UnsupportedOperationException` |
-| Any storage but `MemoryStorage` and `GzipProxyStorage` used before `init()` | `IllegalStateException` |
+| Any storage but `MemoryStorage` and `GzipProxyStorage` used before `init()`, or a `PackStorage` after `close()` | `IllegalStateException` |
 
 `StorageFileNotFoundException` and `StorageFileDamagedException` extend `StorageException`, so a web layer can tell "no such file" (a 404)
 from "the storage failed" (a 500) without asking `isExists()` first, which another thread may make stale.
@@ -464,6 +534,9 @@ another thread replaces the same file is retried for about two seconds.
 
 A `RecordStorage` writes a record in place, inside one sector of the disk. A reader that meets a half-written
 record reads it again, and a save that fails puts the previous record back.
+
+A `PackStorage` only adds to the end of the last segment. A save that a crash cut off is dropped at the next
+`init()`, with a warning in the log, and the previous version stays.
 
 ## Statistics
 
@@ -638,6 +711,8 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Changelog
 
 **2.0-SNAPSHOT** (in development)
+
+- `PackStorage` keeps many small files in a few large ones, and `PackExport` takes them out of a backup.
 
 **1.1**
 
