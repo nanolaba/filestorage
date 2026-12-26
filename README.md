@@ -25,45 +25,6 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 
 **Questions and feedback:** [Discussions](https://github.com/nanolaba/filestorage/discussions) · **bugs:** [Issues](https://github.com/nanolaba/filestorage/issues/new/choose) · English or Russian
 
-<details>
-<summary><b>Table of contents</b></summary>
-
-
-- 1 [Why FileStorage](#why-filestorage)
-	- 1.1 [When it does not fit](#when-it-does-not-fit)
-- 2 [Installation](#installation)
-- 3 [Quick start](#quick-start)
-- 4 [Which storage to use](#which-storage-to-use)
-- 5 [Storages](#storages)
-	- 5.1 [FileStorage](#filestorage)
-	- 5.2 [MemoryStorage](#memorystorage)
-	- 5.3 [GzipProxyStorage](#gzipproxystorage)
-	- 5.4 [EncryptedProxyStorage](#encryptedproxystorage)
-	- 5.5 [ReadOnlyFileStorage](#readonlyfilestorage)
-	- 5.6 [RecordStorage](#recordstorage)
-	- 5.7 [PackStorage](#packstorage)
-	- 5.8 [DeduplicatingStorage](#deduplicatingstorage)
-- 6 [Saving](#saving)
-	- 6.1 [Content the application produces: write](#content-the-application-produces-write)
-	- 6.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
-- 7 [Reading, listing and deleting](#reading-listing-and-deleting)
-- 8 [Errors](#errors)
-- 9 [Durability](#durability)
-- 10 [Statistics](#statistics)
-- 11 [Spring](#spring)
-- 12 [Moving a running application to another storage](#moving-a-running-application-to-another-storage)
-- 13 [Moving a storage to gzip](#moving-a-storage-to-gzip)
-- 14 [Compatibility of the format](#compatibility-of-the-format)
-- 15 [Logging](#logging)
-- 16 [Thread safety](#thread-safety)
-- 17 [Building from source](#building-from-source)
-- 18 [Changelog](#changelog)
-- 19 [License](#license)
-
-
-
-</details>
-
 ## Why FileStorage
 
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.
@@ -81,6 +42,37 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 - The ids are not `Long`: UUIDs and strings are not supported.
 - The files have to be in S3 or another cloud: today they are on a disk of the server or in memory ([#15](https://github.com/nanolaba/filestorage/issues/15)).
 - You need a range from the middle of a file, as for an HTTP `Range` request: a stream starts at the beginning, and only `readTail()` reads the end alone.
+
+## Table of contents
+- 1 [Installation](#installation)
+- 2 [Quick start](#quick-start)
+- 3 [Which storage to use](#which-storage-to-use)
+- 4 [Storages](#storages)
+	- 4.1 [FileStorage](#filestorage)
+	- 4.2 [MemoryStorage](#memorystorage)
+	- 4.3 [GzipProxyStorage](#gzipproxystorage)
+	- 4.4 [EncryptedProxyStorage](#encryptedproxystorage)
+	- 4.5 [ReadOnlyFileStorage](#readonlyfilestorage)
+	- 4.6 [RecordStorage](#recordstorage)
+	- 4.7 [PackStorage](#packstorage)
+	- 4.8 [DeduplicatingStorage](#deduplicatingstorage)
+- 5 [Saving](#saving)
+	- 5.1 [Content the application produces: write](#content-the-application-produces-write)
+	- 5.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
+- 6 [Reading, listing and deleting](#reading-listing-and-deleting)
+- 7 [Errors](#errors)
+- 8 [Durability](#durability)
+- 9 [Statistics](#statistics)
+- 10 [Spring](#spring)
+- 11 [Moving a running application to another storage](#moving-a-running-application-to-another-storage)
+- 12 [Moving a storage to gzip](#moving-a-storage-to-gzip)
+- 13 [Compatibility of the format](#compatibility-of-the-format)
+- 14 [Logging](#logging)
+- 15 [Thread safety](#thread-safety)
+- 16 [Building from source](#building-from-source)
+- 17 [Changelog](#changelog)
+- 18 [License](#license)
+
 
 ## Installation
 

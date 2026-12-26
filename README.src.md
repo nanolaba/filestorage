@@ -39,12 +39,6 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 
 **${en:'Questions and feedback', ru:'Вопросы и отзывы'}:** [Discussions](${repo}/discussions) · **${en:'bugs', ru:'ошибки'}:** [Issues](${repo}/issues/new/choose) · ${en:'English or Russian', ru:'на русском или английском'}
 
-${widget:details(summary="<b>${en:'Table of contents', ru:'Содержание'}</b>")}
-
-${widget:tableOfContents(ordered = "true", numbering-style = "dotted")}
-
-${widget:endDetails}
-
 ## ${en:'Why FileStorage', ru:'Зачем нужен FileStorage'}
 
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.<!--en-->
@@ -71,6 +65,8 @@ ${widget:endDetails}
 - ${en:'The ids are not `Long`: UUIDs and strings are not supported.', ru:'Id — не `Long`: UUID и строки не поддерживаются.'}
 - ${en:'The files have to be in S3 or another cloud: today they are on a disk of the server or in memory', ru:'Файлы должны лежать в S3 или другом облаке: сейчас они хранятся на диске сервера или в памяти'} ([#15](${repo}/issues/15)).
 - ${en:'You need a range from the middle of a file, as for an HTTP `Range` request: a stream starts at the beginning, and only `readTail()` reads the end alone.', ru:'Нужен кусок из середины файла, как для HTTP-запроса с `Range`: поток читается с начала, и только `readTail()` читает отдельно конец.'}
+
+${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержание'}", ordered = "true", numbering-style = "dotted")}
 
 ## ${en:'Installation', ru:'Установка'}
 
