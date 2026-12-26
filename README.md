@@ -64,6 +64,7 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 - 8 [Durability](#durability)
 - 9 [Statistics](#statistics)
 - 10 [Spring](#spring)
+	- 10.1 [A file in a `@Transactional` method](#a-file-in-a-transactional-method)
 - 11 [Moving a running application to another storage](#moving-a-running-application-to-another-storage)
 - 12 [Moving a storage to gzip](#moving-a-storage-to-gzip)
 - 13 [Compatibility of the format](#compatibility-of-the-format)
@@ -516,6 +517,8 @@ void attach(Connection connection, long documentId, long fileId, InputStream upl
 A staged file that is neither committed nor discarded, as in a process that dies, is a temporary file next
 to its target; the next walk of the tree deletes it once it is older than `temporaryFileMaxAge`.
 
+Where Spring commits the transaction, see [A file in a `@Transactional` method](#a-file-in-a-transactional-method).
+
 ## Reading, listing and deleting
 
 - `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.
@@ -632,6 +635,39 @@ public FileStorage attachments(@Value("${attachments.root}") String root) {
 
 `FileStorage` is `AutoCloseable`, and Spring closes such a bean with its context by itself, so no
 `destroy-method` is needed.
+
+### A file in a `@Transactional` method
+
+Spring commits the transaction after the method returns, so the staged file waits for it in a
+`TransactionSynchronization`. `storage` is any `IStorage`, `jdbc` a `JdbcTemplate`; with JPA it is the same:
+
+```java
+@Transactional(rollbackFor = StorageException.class)            // a checked exception: no rollback without it
+public void attach(long documentId, long fileId, InputStream upload) throws StorageException {
+    StagedSave staged = storage.stage(fileId, upload);          // written, not shown yet
+    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+        @Override
+        public void afterCommit() {
+            try {
+                staged.commit();                                // the file appears
+            } catch (StorageException e) {
+                throw new IllegalStateException("The row is saved, its file is not: " + fileId, e);
+            }
+        }
+
+        @Override
+        public void afterCompletion(int status) {
+            staged.close();                                     // or, after a rollback, is thrown away
+        }
+    });
+    jdbc.update("insert into attachment (document_id, file_id, sha256) values (?, ?, ?)",
+            documentId, fileId, staged.getResult().getSha256());
+}
+```
+
+- `StorageException` is a checked exception, and Spring commits after those: without `rollbackFor` a file that could not be written leaves the other rows of the transaction behind.
+- The database commits first. If the file then cannot be renamed into its place, the caller gets the exception and the row stays; after a crash in between there is no exception either. So a row without its file is possible, rarely; a new file without its row is not.
+- Outside a transaction `registerSynchronization` throws an `IllegalStateException` before the insert. That is what a call of `this.attach(...)` from the same class gets, since it goes past the proxy of Spring.
 
 ## Moving a running application to another storage
 

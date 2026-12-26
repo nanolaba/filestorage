@@ -64,6 +64,7 @@
 - 8 [Надёжность записи](#надёжность-записи)
 - 9 [Статистика](#статистика)
 - 10 [Spring](#spring)
+	- 10.1 [Файл в методе с `@Transactional`](#файл-в-методе-с-transactional)
 - 11 [Перевод работающего приложения на другое хранилище](#перевод-работающего-приложения-на-другое-хранилище)
 - 12 [Перевод хранилища на gzip](#перевод-хранилища-на-gzip)
 - 13 [Совместимость формата](#совместимость-формата)
@@ -517,6 +518,8 @@ void attach(Connection connection, long documentId, long fileId, InputStream upl
 Файл, который не зафиксировали и не выбросили, например в убитом процессе, — это временный файл рядом с целевым;
 следующий обход дерева удалит его, когда он станет старше `temporaryFileMaxAge`.
 
+Если транзакцией управляет Spring, см. [Файл в методе с `@Transactional`](#файл-в-методе-с-transactional).
+
 ## Чтение, перечисление и удаление
 
 - `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл в `FileStorage` нельзя заменить, пока открыт его поток: сохранение повторяет попытки около двух секунд и завершается ошибкой, поэтому закрывайте потоки сразу.
@@ -633,6 +636,39 @@ public FileStorage attachments(@Value("${attachments.root}") String root) {
 
 `FileStorage` реализует `AutoCloseable`, и Spring сам закрывает такой бин вместе с контекстом, поэтому
 `destroy-method` не нужен.
+
+### Файл в методе с `@Transactional`
+
+Spring фиксирует транзакцию после выхода из метода, поэтому отложенный файл ждёт её в
+`TransactionSynchronization`. `storage` — любой `IStorage`, `jdbc` — `JdbcTemplate`; с JPA всё так же:
+
+```java
+@Transactional(rollbackFor = StorageException.class)            // a checked exception: no rollback without it
+public void attach(long documentId, long fileId, InputStream upload) throws StorageException {
+    StagedSave staged = storage.stage(fileId, upload);          // written, not shown yet
+    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+        @Override
+        public void afterCommit() {
+            try {
+                staged.commit();                                // the file appears
+            } catch (StorageException e) {
+                throw new IllegalStateException("The row is saved, its file is not: " + fileId, e);
+            }
+        }
+
+        @Override
+        public void afterCompletion(int status) {
+            staged.close();                                     // or, after a rollback, is thrown away
+        }
+    });
+    jdbc.update("insert into attachment (document_id, file_id, sha256) values (?, ?, ?)",
+            documentId, fileId, staged.getResult().getSha256());
+}
+```
+
+- `StorageException` — проверяемое исключение, а после таких Spring фиксирует транзакцию: без `rollbackFor` остальные строки транзакции сохранятся, хотя файл записать не удалось.
+- База фиксируется первой. Если после этого файл не удалось переименовать на его место, вызывающий получит исключение, а строка останется; при сбое между этими шагами не будет и исключения. Поэтому строка без файла возможна, хотя и редко, а новый файл без строки — нет.
+- Вне транзакции `registerSynchronization` бросает `IllegalStateException` ещё до вставки. Так закончится и вызов `this.attach(...)` из того же класса: он идёт мимо прокси Spring.
 
 ## Перевод работающего приложения на другое хранилище
 

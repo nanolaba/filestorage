@@ -36,6 +36,8 @@
         <nanolog.version>1.4.2</nanolog.version>
         <junit5.version>5.14.5</junit5.version>
         <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
+        <spring.version>7.1.1</spring.version>
+        <h2.version>2.6.260</h2.version>
 
         <!-- Maven plugins -->
         <maven-clean-plugin.version>3.5.0</maven-clean-plugin.version>
@@ -118,6 +120,25 @@
             <version>${pitest-junit5-plugin.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- only for SpringTransactionExample, the sample of the README with @Transactional -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-context</artifactId>
+            <version>${spring.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-jdbc</artifactId>
+            <version>${spring.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>${h2.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -189,6 +210,10 @@
                     <skip>${pit.skip}</skip>
                     <threads>${pit.threads}</threads>
                     <mutationThreshold>${pit.mutationThreshold}</mutationThreshold>
+                    <!-- it checks Spring, not the library, and would start a Spring context in every worker process -->
+                    <excludedTestClasses>
+                        <param>com.nanolaba.filestorage.examples.SpringTransactionExample</param>
+                    </excludedTestClasses>
                     <environmentVariables>
                         <NANOLOG_AGENT>off</NANOLOG_AGENT>
                         <NANOLOG_CONSOLE_COLOR>never</NANOLOG_CONSOLE_COLOR>
