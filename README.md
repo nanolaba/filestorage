@@ -43,6 +43,8 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 - The files have to be in S3 or another cloud: today they are on a disk of the server or in memory ([#15](https://github.com/nanolaba/filestorage/issues/15)).
 - You need a range from the middle of a file, as for an HTTP `Range` request: a stream starts at the beginning, and only `readTail()` reads the end alone.
 
+How it compares with x-file-storage, Apache OpenDAL, Spring Content and others: [Related projects](#related-projects).
+
 ## Table of contents
 - 1 [Installation](#installation)
 - 2 [Quick start](#quick-start)
@@ -70,9 +72,10 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 - 13 [Compatibility of the format](#compatibility-of-the-format)
 - 14 [Logging](#logging)
 - 15 [Thread safety](#thread-safety)
-- 16 [Building from source](#building-from-source)
-- 17 [Changelog](#changelog)
-- 18 [License](#license)
+- 16 [Related projects](#related-projects)
+- 17 [Building from source](#building-from-source)
+- 18 [Changelog](#changelog)
+- 19 [License](#license)
 
 
 ## Installation
@@ -763,6 +766,53 @@ nanolog.logger=com.nanolaba.logging.Slf4jLogger
 Every method of every storage may be called from several threads at once. Without statistics a
 `FileStorage` takes no lock; with them, changes of one id are serialized by a lock of that id, so different
 ids never wait for each other. A `StagedSave` is used by one thread at a time.
+
+## Related projects
+
+Compared on 2026-12-27 with the versions in the table headers, from their documentation and sources, without running them. The upper part is about files on the local disk, the only place where FileStorage keeps them. ✅ = out of the box, ➖ = partial, ❌ = not found.
+
+| | **FileStorage** | [x-file-storage][xfs] 2.3.0 | [OpenDAL][opendal] Java 0.51.0 | [Spring Content][sc] 3.0.17 | [temesoft/file-storage][temesoft] 1.14.0 |
+|---|:-:|:-:|:-:|:-:|:-:|
+| [A failed save keeps the previous version](#durability) | ✅ | ❌¹ | ➖² | ❌³ | ❌⁴ |
+| [The data is forced to the disk](#durability) (`fsync`) | ✅ | ❌ | ✅⁵ | ❌ | ❌ |
+| [A file that follows a database transaction](#a-file-in-a-database-transaction-stage) | ✅ | ❌ | ➖⁶ | ❌ | ❌ |
+| [A hash of the saved content](#saving) | SHA-256 | on request | ❌ | ❌ | ❌ |
+| [Compression](#gzipproxystorage) | gzip | ❌ | ❌ | ❌ | ❌ |
+| [Encryption by the library](#encryptedproxystorage) | AES-GCM | ❌ | ❌ | AES-CTR⁷ | AES-GCM |
+| [Equal files stored once](#deduplicatingstorage) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| [Moving a running application to another storage](#moving-a-running-application-to-another-storage) | ✅ | ➖⁸ | ❌ | ❌ | ❌ |
+| S3 and other clouds | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Reading a range | ➖⁹ | ❌ | ✅ | ✅¹⁰ | ✅ |
+| What a file is found by | `Long` | path | path | entity | UUID, Ksuid or your own |
+| Spring Boot auto-configuration | ❌ | ✅ | ➖¹¹ | ✅ | ✅ |
+| Java | 17 | 8 | 8¹² | 17 | 17 |
+| License | Apache-2.0 | Apache-2.0 | Apache-2.0 | Apache-2.0 | GPL-3.0 |
+| Last release | 12.2026 | 06.2025 | 12.2026 | 02.2025¹³ | 12.2026 |
+
+¹ x-file-storage: writes straight into the target. By default every upload gets a new generated name, so there is nothing to replace; with a name of your own a failed save loses the file that was there.<br>
+² OpenDAL: with `atomic_write_dir`, which is not set by default, it writes to a temporary file and renames it; without it the target is overwritten in place.<br>
+³ Spring Content: writes over the stored file; with the disposition `CreateNew` it writes the new content under a new id.<br>
+⁴ temesoft/file-storage: refuses an id that exists; with `overwrite` it deletes the old file before it writes the new one.<br>
+⁵ OpenDAL: the file itself; FileStorage also forces the directory after the rename, except on Windows.<br>
+⁶ OpenDAL: with `atomic_write_dir` a stream closed after the commit of the database, or aborted after a rollback, does the same; there is no separate step for it.<br>
+⁷ Spring Content: a key of its own for every file; CTR does not notice changed bytes, GCM does.<br>
+⁸ x-file-storage: copies or moves a file to another platform; going through all of them is up to your code.<br>
+⁹ FileStorage: only the end of a file, with `readTail()`.<br>
+¹⁰ Spring Content: HTTP `Range` requests, with its REST module.<br>
+¹¹ OpenDAL: a starter is in its repository, but not on Maven Central.<br>
+¹² OpenDAL: written in Rust, so a native library for every platform is needed.<br>
+¹³ Spring Content: its repository is archived.
+
+Which one to take:
+
+- **Files in a cloud:** x-file-storage for many clouds and protocols, Chinese ones above all, with thumbnails and presigned URLs (its documentation is in Chinese), OpenDAL for S3, GCS, Azure and many other services.
+- **Ids that are not numbers, or ranges:** temesoft/file-storage, if the GPL suits you.
+- **Files on the disk of a server, by the id of a database row:** this is what FileStorage is for: a save that fails, a transaction that rolls back or a power loss should not leave you without a file or with a half of it.
+
+[xfs]: https://github.com/dromara/x-file-storage
+[opendal]: https://github.com/apache/opendal
+[sc]: https://github.com/paulcwarren/spring-content
+[temesoft]: https://github.com/temesoft/file-storage
 
 ## Building from source
 

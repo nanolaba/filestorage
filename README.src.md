@@ -66,6 +66,8 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 - ${en:'The files have to be in S3 or another cloud: today they are on a disk of the server or in memory', ru:'Файлы должны лежать в S3 или другом облаке: сейчас они хранятся на диске сервера или в памяти'} ([#15](${repo}/issues/15)).
 - ${en:'You need a range from the middle of a file, as for an HTTP `Range` request: a stream starts at the beginning, and only `readTail()` reads the end alone.', ru:'Нужен кусок из середины файла, как для HTTP-запроса с `Range`: поток читается с начала, и только `readTail()` читает отдельно конец.'}
 
+${en:'How it compares with x-file-storage, Apache OpenDAL, Spring Content and others: [Related projects](#related-projects).', ru:'Чем она отличается от x-file-storage, Apache OpenDAL, Spring Content и других: [Похожие проекты](#похожие-проекты).'}
+
 ${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержание'}", ordered = "true", numbering-style = "dotted")}
 
 ## ${en:'Installation', ru:'Установка'}
@@ -669,6 +671,67 @@ ids never wait for each other. A `StagedSave` is used by one thread at a time.<!
 Любой метод любого хранилища можно вызывать из нескольких потоков одновременно. Без статистики<!--ru-->
 `FileStorage` не берёт блокировок; со статистикой изменения одного id упорядочивает блокировка этого id,<!--ru-->
 поэтому разные id никогда не ждут друг друга. `StagedSave` используется одним потоком за раз.<!--ru-->
+
+## ${en:'Related projects', ru:'Похожие проекты'}
+
+Compared on 2026-12-27 with the versions in the table headers, from their documentation and sources, without running them. The upper part is about files on the local disk, the only place where FileStorage keeps them. ✅ = out of the box, ➖ = partial, ❌ = not found.<!--en-->
+Сравнение от 27.12.2026 с версиями из заголовка таблицы, по документации и исходникам, без запуска. Верхняя часть — о файлах на локальном диске: только там их и хранит FileStorage. ✅ — есть из коробки, ➖ — частично, ❌ — не найдено.<!--ru-->
+
+| | **FileStorage** | [x-file-storage][xfs] 2.3.0 | [OpenDAL][opendal] Java 0.51.0 | [Spring Content][sc] 3.0.17 | [temesoft/file-storage][temesoft] 1.14.0 |
+|---|:-:|:-:|:-:|:-:|:-:|
+| ${en:'[A failed save keeps the previous version](#durability)', ru:'[Неудачное сохранение оставляет прежнюю версию](#надёжность-записи)'} | ✅ | ❌¹ | ➖² | ❌³ | ❌⁴ |
+| ${en:'[The data is forced to the disk](#durability)', ru:'[Данные принудительно пишутся на диск](#надёжность-записи)'} (`fsync`) | ✅ | ❌ | ✅⁵ | ❌ | ❌ |
+| ${en:'[A file that follows a database transaction](#a-file-in-a-database-transaction-stage)', ru:'[Файл следует за транзакцией базы](#файл-в-транзакции-базы-данных-stage)'} | ✅ | ❌ | ➖⁶ | ❌ | ❌ |
+| ${en:'[A hash of the saved content](#saving)', ru:'[Хеш сохранённого содержимого](#сохранение)'} | SHA-256 | ${en:'on request', ru:'по запросу'} | ❌ | ❌ | ❌ |
+| ${en:'[Compression](#gzipproxystorage)', ru:'[Сжатие](#gzipproxystorage)'} | gzip | ❌ | ❌ | ❌ | ❌ |
+| ${en:'[Encryption by the library](#encryptedproxystorage)', ru:'[Шифрование самой библиотекой](#encryptedproxystorage)'} | AES-GCM | ❌ | ❌ | AES-CTR⁷ | AES-GCM |
+| ${en:'[Equal files stored once](#deduplicatingstorage)', ru:'[Одинаковые файлы в одном экземпляре](#deduplicatingstorage)'} | ✅ | ❌ | ❌ | ❌ | ❌ |
+| ${en:'[Moving a running application to another storage](#moving-a-running-application-to-another-storage)', ru:'[Перевод работающего приложения на другое хранилище](#перевод-работающего-приложения-на-другое-хранилище)'} | ✅ | ➖⁸ | ❌ | ❌ | ❌ |
+| ${en:'S3 and other clouds', ru:'S3 и другие облака'} | ❌ | ✅ | ✅ | ✅ | ✅ |
+| ${en:'Reading a range', ru:'Чтение диапазона'} | ➖⁹ | ❌ | ✅ | ✅¹⁰ | ✅ |
+| ${en:'What a file is found by', ru:'По чему находится файл'} | `Long` | ${en:'path', ru:'путь'} | ${en:'path', ru:'путь'} | ${en:'entity', ru:'сущность'} | ${en:'UUID, Ksuid or your own', ru:'UUID, Ksuid или свой id'} |
+| ${en:'Spring Boot auto-configuration', ru:'Автоконфигурация Spring Boot'} | ❌ | ✅ | ➖¹¹ | ✅ | ✅ |
+| Java | 17 | 8 | 8¹² | 17 | 17 |
+| ${en:'License', ru:'Лицензия'} | Apache-2.0 | Apache-2.0 | Apache-2.0 | Apache-2.0 | GPL-3.0 |
+| ${en:'Last release', ru:'Последний релиз'} | 12.2026 | 06.2025 | 12.2026 | 02.2025¹³ | 12.2026 |
+
+¹ x-file-storage: writes straight into the target. By default every upload gets a new generated name, so there is nothing to replace; with a name of your own a failed save loses the file that was there.<!--en--><br>
+¹ x-file-storage: пишет сразу в целевой файл. По умолчанию каждая загрузка получает новое сгенерированное имя, и заменять нечего; если имя задать самому, при неудачном сохранении прежний файл теряется.<!--ru--><br>
+² OpenDAL: with `atomic_write_dir`, which is not set by default, it writes to a temporary file and renames it; without it the target is overwritten in place.<!--en--><br>
+² OpenDAL: с `atomic_write_dir`, который по умолчанию не задан, пишет во временный файл и переименовывает его; без него целевой файл перезаписывается на месте.<!--ru--><br>
+³ Spring Content: writes over the stored file; with the disposition `CreateNew` it writes the new content under a new id.<!--en--><br>
+³ Spring Content: пишет поверх сохранённого файла; с режимом `CreateNew` новое содержимое записывается под новым id.<!--ru--><br>
+⁴ temesoft/file-storage: refuses an id that exists; with `overwrite` it deletes the old file before it writes the new one.<!--en--><br>
+⁴ temesoft/file-storage: отказывается сохранять под занятым id; с `overwrite` сначала удаляет старый файл, потом пишет новый.<!--ru--><br>
+⁵ OpenDAL: the file itself; FileStorage also forces the directory after the rename, except on Windows.<!--en--><br>
+⁵ OpenDAL: сам файл; FileStorage после переименования принудительно пишет и каталог, кроме Windows.<!--ru--><br>
+⁶ OpenDAL: with `atomic_write_dir` a stream closed after the commit of the database, or aborted after a rollback, does the same; there is no separate step for it.<!--en--><br>
+⁶ OpenDAL: с `atomic_write_dir` того же можно добиться, если закрыть поток после коммита базы, а при откате вызвать `abort()`; отдельного шага для этого нет.<!--ru--><br>
+⁷ Spring Content: a key of its own for every file; CTR does not notice changed bytes, GCM does.<!--en--><br>
+⁷ Spring Content: у каждого файла свой ключ; CTR не замечает изменённых байтов, GCM замечает.<!--ru--><br>
+⁸ x-file-storage: copies or moves a file to another platform; going through all of them is up to your code.<!--en--><br>
+⁸ x-file-storage: копирует или переносит файл на другую платформу; пройти по всем файлам должен ваш код.<!--ru--><br>
+⁹ FileStorage: only the end of a file, with `readTail()`.<!--en--><br>
+⁹ FileStorage: только конец файла, методом `readTail()`.<!--ru--><br>
+¹⁰ Spring Content: HTTP `Range` requests, with its REST module.<!--en--><br>
+¹⁰ Spring Content: HTTP-запросы с `Range`, в модуле REST.<!--ru--><br>
+¹¹ OpenDAL: a starter is in its repository, but not on Maven Central.<!--en--><br>
+¹¹ OpenDAL: стартер есть в репозитории, но не в Maven Central.<!--ru--><br>
+¹² OpenDAL: written in Rust, so a native library for every platform is needed.<!--en--><br>
+¹² OpenDAL: написан на Rust, поэтому для каждой платформы нужна нативная библиотека.<!--ru--><br>
+¹³ Spring Content: its repository is archived.<!--en-->
+¹³ Spring Content: репозиторий в архиве.<!--ru-->
+
+${en:'Which one to take:', ru:'Какую взять:'}
+
+- **${en:'Files in a cloud', ru:'Файлы в облаке'}:** ${en:'x-file-storage for many clouds and protocols, Chinese ones above all, with thumbnails and presigned URLs (its documentation is in Chinese), OpenDAL for S3, GCS, Azure and many other services.', ru:'x-file-storage — много облаков и протоколов, прежде всего китайских, с миниатюрами и подписанными ссылками (документация на китайском); OpenDAL — S3, GCS, Azure и многие другие сервисы.'}
+- **${en:'Ids that are not numbers, or ranges', ru:'Нечисловые id или диапазоны'}:** ${en:'temesoft/file-storage, if the GPL suits you.', ru:'temesoft/file-storage, если подходит GPL.'}
+- **${en:'Files on the disk of a server, by the id of a database row', ru:'Файлы на диске сервера, по id строки в базе'}:** ${en:'this is what FileStorage is for: a save that fails, a transaction that rolls back or a power loss should not leave you without a file or with a half of it.', ru:'для этого и сделана FileStorage: неудачное сохранение, откат транзакции или отключение питания не должны оставить вас без файла или с его половиной.'}
+
+[xfs]: https://github.com/dromara/x-file-storage
+[opendal]: https://github.com/apache/opendal
+[sc]: https://github.com/paulcwarren/spring-content
+[temesoft]: https://github.com/temesoft/file-storage
 
 ## ${en:'Building from source', ru:'Сборка из исходников'}
 
