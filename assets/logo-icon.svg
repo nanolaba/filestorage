@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+  <title>FileStorage</title>
+  <desc>
+    The FileStorage mark on a dark tile, the source of logo-512.png for places that take no SVG (letters, article covers).
+    The dots are the digits of the id 1234567 as the storage lays them out: 123/456/7, the green one is the file.
+    logo.svg and logo-dark.svg are the same mark without the tile, for light and dark backgrounds. Regenerate the PNG:
+      chrome --headless --disable-gpu --hide-scrollbars --default-background-color=00000000 --window-size=512,512
+             --screenshot=assets/logo-512.png assets/logo-icon.svg
+  </desc>
+  <rect width="64" height="64" rx="14" fill="#111827"/>
+  <g transform="translate(9.6 9.6) scale(0.7)">
+    <g fill="#60a5fa">
+      <circle cx="12" cy="12" r="7" fill-opacity="0.45"/><circle cx="32" cy="12" r="7" fill-opacity="0.45"/><circle cx="52" cy="12" r="7" fill-opacity="0.45"/>
+      <circle cx="12" cy="32" r="7"/><circle cx="32" cy="32" r="7"/><circle cx="52" cy="32" r="7"/>
+    </g>
+    <circle cx="12" cy="52" r="7" fill="#86efac"/>
+  </g>
+</svg>

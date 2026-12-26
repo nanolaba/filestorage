@@ -12,7 +12,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nanolaba/filestorage/badge)](https://scorecard.dev/viewer/?uri=github.com/nanolaba/filestorage)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-# FileStorage: a Java file storage library for attachments
+# <picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo.svg" alt="" height="40" align="absmiddle"></picture>&nbsp;FileStorage: a Java file storage library for attachments
 
 **FileStorage** is a small Java 17 library for the files your database refers to by a numeric id: attachments, scans,
 generated documents. It keeps them on the local disk and takes care of what a plain `Files.copy` leaves to you:

@@ -19,7 +19,7 @@ ${widget:badge(type='custom', label='mutation coverage', message='100%25', color
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nanolaba/filestorage/badge)](https://scorecard.dev/viewer/?uri=github.com/nanolaba/filestorage)
 ${widget:badge(type='license', value='Apache-2.0', url='https://www.apache.org/licenses/LICENSE-2.0')}
 
-# ${en:'FileStorage: a Java file storage library for attachments', ru:'FileStorage: Java-библиотека для хранения вложений'}
+# <picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo.svg" alt="" height="40" align="absmiddle"></picture>&nbsp;${en:'FileStorage: a Java file storage library for attachments', ru:'FileStorage: Java-библиотека для хранения вложений'}
 
 ${name} is a small Java 17 library for the files your database refers to by a numeric id: attachments, scans,<!--en-->
 generated documents. It keeps them on the local disk and takes care of what a plain `Files.copy` leaves to you:<!--en-->

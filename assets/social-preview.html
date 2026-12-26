@@ -1,0 +1,118 @@
+<!doctype html>
+<!--
+  The source of social-preview.png, 1280x640, the card GitHub shows wherever a link to the repository is shared.
+  Regenerate after a change (the id and its path are the ones of QuickStartExample):
+    chrome --headless --hide-scrollbars --force-device-scale-factor=1 --window-size=1280,640
+           --screenshot=assets/social-preview.png assets/social-preview.html
+  then upload the PNG in Settings > General > Social preview.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FileStorage social preview</title>
+<style>
+  html, body {
+    margin: 0;
+    width: 1280px;
+    height: 640px;
+    overflow: hidden;
+    background: #111827;
+    color: #f3f4f6;
+    font-family: "Segoe UI", "Noto Sans", system-ui, sans-serif;
+  }
+  .bar {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 16px;
+    background: #60a5fa;
+  }
+  .page {
+    position: absolute;
+    left: 96px;
+    right: 96px;
+    top: 76px;
+  }
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-size: 40px;
+    font-weight: 700;
+    color: #9ca3af;
+    letter-spacing: 0.5px;
+  }
+  .name svg {
+    width: 48px;
+    height: 48px;
+  }
+  .headline {
+    margin-top: 10px;
+    font-size: 56px;
+    font-weight: 700;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  .code {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 38px;
+    padding: 20px 40px 20px 32px;
+    background: #1f2937;
+    border-radius: 14px;
+    font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+    font-size: 30px;
+    line-height: 1.5;
+    color: #e5e7eb;
+  }
+  .code .id { color: #60a5fa; }
+  .code .file { color: #86efac; }
+  .code .arrow { color: #9ca3af; }
+  .code svg {
+    width: 128px;
+    height: 128px;
+    font-size: 9px;
+    font-weight: 700;
+    text-anchor: middle;
+  }
+  .facts {
+    margin-top: 38px;
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    justify-content: space-between;
+    font-size: 21px;
+    line-height: 1.35;
+    color: #d1d5db;
+  }
+  .facts b {
+    display: block;
+    font-size: 27px;
+    color: #f3f4f6;
+  }
+  .footer {
+    margin-top: 40px;
+    font-size: 24px;
+    font-weight: 600;
+    color: #60a5fa;
+    white-space: nowrap;
+  }
+  .footer .dot { color: #4b5563; padding: 0 10px; }
+</style>
+</head>
+<body>
+<div class="bar"></div>
+<div class="page">
+  <div class="name"><svg viewBox="0 0 64 64" aria-hidden="true"><g fill="#60a5fa">  <circle cx="12" cy="12" r="7" fill-opacity="0.45"/><circle cx="32" cy="12" r="7" fill-opacity="0.45"/><circle cx="52" cy="12" r="7" fill-opacity="0.45"/>  <circle cx="12" cy="32" r="7"/><circle cx="32" cy="32" r="7"/><circle cx="52" cy="32" r="7"/></g><circle cx="12" cy="52" r="7" fill="#86efac"/></svg>FileStorage · Java library</div>
+  <div class="headline">The files your database refers to by id</div>
+  <div class="code"><div>storage.save(<span class="id">1234567L</span>, upload);<br><span class="arrow">→</span> &lt;root&gt;/<span class="id">123</span>/<span class="id">456</span>/<span class="file">7.dt</span></div><svg viewBox="3 3 58 58" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="#60a5fa" fill-opacity="0.45"/><text x="12" y="15.2" fill="#f3f4f6">1</text><circle cx="32" cy="12" r="7" fill="#60a5fa" fill-opacity="0.45"/><text x="32" y="15.2" fill="#f3f4f6">2</text><circle cx="52" cy="12" r="7" fill="#60a5fa" fill-opacity="0.45"/><text x="52" y="15.2" fill="#f3f4f6">3</text><circle cx="12" cy="32" r="7" fill="#60a5fa"/><text x="12" y="35.2" fill="#111827">4</text><circle cx="32" cy="32" r="7" fill="#60a5fa"/><text x="32" y="35.2" fill="#111827">5</text><circle cx="52" cy="32" r="7" fill="#60a5fa"/><text x="52" y="35.2" fill="#111827">6</text><circle cx="12" cy="52" r="7" fill="#86efac"/><text x="12" y="55.2" fill="#111827">7</text></svg></div>
+  <div class="facts">
+    <div><b>Never half a file</b>a failed save keeps the old version</div>
+    <div><b>Follows your transaction</b>stage, then commit or discard</div>
+    <div><b>SHA-256 of every save</b>computed as the input is read</div>
+  </div>
+  <div class="footer">Gzip<span class="dot">·</span>AES-256 encryption<span class="dot">·</span>Deduplication<span class="dot">·</span>Java 17+<span class="dot">·</span>com.nanolaba:filestorage</div>
+</div>
+</body>
+</html>

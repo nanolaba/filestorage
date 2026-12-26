@@ -12,7 +12,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nanolaba/filestorage/badge)](https://scorecard.dev/viewer/?uri=github.com/nanolaba/filestorage)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-# FileStorage: Java-библиотека для хранения вложений
+# <picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo.svg" alt="" height="40" align="absmiddle"></picture>&nbsp;FileStorage: Java-библиотека для хранения вложений
 
 **FileStorage** — небольшая библиотека на Java 17 для файлов, на которые база данных ссылается по числовому id: вложений,
 сканов, сформированных документов. Она хранит их на локальном диске и берёт на себя то, что обычный `Files.copy`
