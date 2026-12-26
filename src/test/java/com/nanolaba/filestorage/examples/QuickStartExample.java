@@ -1,14 +1,18 @@
 package com.nanolaba.filestorage.examples;
 
+// nrg:begin:library-imports
 import com.nanolaba.filestorage.SaveResult;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.plain.FileStorage;
+// nrg:end:library-imports
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+// nrg:begin:jdk-imports
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+// nrg:end:jdk-imports
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -31,7 +35,7 @@ class QuickStartExample {
     void quickStart() throws Exception {
         // nrg:begin:quickstart
         FileStorage storage = new FileStorage();
-        storage.setRootDirectory(root.toString());
+        storage.setRootDirectory(root.toString());   // the directory of the files, here a Path
         storage.init();
 
         byte[] content = "Hello, storage".getBytes(StandardCharsets.UTF_8);

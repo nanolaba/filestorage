@@ -7,7 +7,7 @@
 <!--@repo=${pom.scm.url}-->
 <!--@javadoc=https://javadoc.io/doc/${pom.groupId}/${pom.artifactId}-->
 <!--@examples=src/test/java/com/nanolaba/filestorage/examples-->
-Maintainer note: the stable version is the filestorage.stableVersion property in pom.xml, bump it after every release. The development version is the project version.<!--nrg.ignore-->
+Maintainer note: the stable version is the filestorage.stableVersion property in pom.xml, bump it after every release. The development version is the project version. When PackStorage is released, remove the marks "not released yet" here and in llms.src.md.<!--nrg.ignore-->
 
 ${widget:languages}
 
@@ -16,40 +16,43 @@ ${widget:badge(type='maven-central', coordinates='${pom.groupId}:${pom.artifactI
 ${widget:badge(type='custom', label='javadoc', message='${stableVersion}', color='blue', url='${javadoc}/${stableVersion}', alt='API documentation on javadoc.io')}
 ${widget:badge(type='custom', label='java', message='${pom.properties.maven.compiler.release}+', color='blue', url='https://adoptium.net/', alt='Java 17 or newer')}
 ${widget:badge(type='custom', label='mutation coverage', message='100%25', color='brightgreen', url='https://pitest.org/', alt='Every mutant of pitest is killed')}
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nanolaba/filestorage/badge)](https://scorecard.dev/viewer/?uri=github.com/nanolaba/filestorage)
 ${widget:badge(type='license', value='Apache-2.0', url='https://www.apache.org/licenses/LICENSE-2.0')}
 
-# ${en:'FileStorage: files by a numeric id for Java', ru:'FileStorage: файлы по числовому id для Java'}
+# ${en:'FileStorage: a Java file storage library for attachments', ru:'FileStorage: Java-библиотека для хранения вложений'}
 
-${name} is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,<!--en-->
-`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed or<!--en-->
-encrypted over either; with equal files stored once; or, for small files and tiny values, packed into a few large files. It is made<!--en-->
-for the attachments of an application whose database refers to them by id: a save never leaves a half-written file,<!--en-->
-a staged save follows a database transaction, every save reports<!--en-->
-the SHA-256 of its content, and the storage can keep statistics by day of what it holds.<!--en-->
-${name} — небольшая библиотека для Java 17, которая хранит файлы («блобы») по идентификатору `Long`<!--ru-->
-за одним интерфейсом `IStorage`: на диске, по файлу на id в дереве каталогов; в памяти, для тестов;<!--ru-->
-в сжатом (gzip) или зашифрованном виде поверх любого из них; так, что одинаковые файлы лежат один раз; или, для<!--ru-->
-небольших файлов и крошечных значений, внутри нескольких больших файлов. Она сделана для вложений приложения, база данных которого ссылается на них по id: сохранение никогда<!--ru-->
-не оставляет недописанный файл, отложенное сохранение следует за транзакцией базы, каждое сохранение<!--ru-->
-возвращает SHA-256 содержимого, а хранилище может вести статистику по дням: сколько в нём файлов и байтов.<!--ru-->
+${name} is a small Java 17 library for the files your database refers to by a numeric id: attachments, scans,<!--en-->
+generated documents. It keeps them on the local disk and takes care of what a plain `Files.copy` leaves to you:<!--en-->
+a save never leaves a half-written file, a failed one keeps the previous version, and a staged one shows the file<!--en-->
+only when you commit it, after the database transaction. Every save returns the SHA-256 of the content.<!--en-->
+${name} — небольшая библиотека на Java 17 для файлов, на которые база данных ссылается по числовому id: вложений,<!--ru-->
+сканов, сформированных документов. Она хранит их на локальном диске и берёт на себя то, что обычный `Files.copy`<!--ru-->
+оставляет вам: сохранение никогда не оставляет недописанный файл, неудачное сохраняет прежнюю версию, а отложенное<!--ru-->
+показывает файл только после вашего `commit()`, вслед за транзакцией базы. Каждое сохранение возвращает SHA-256 содержимого.<!--ru-->
 
-The files stay plain files: `<root>/123/456/7.dt` is the file with id 1234567, which `cp`, `rsync`<!--en-->
-and a backup copy as they are, and a gzip storage keeps standard `.gz` files that `zcat` reads.<!--en-->
-Файлы остаются обычными файлами: `<root>/123/456/7.dt` — это файл с id 1234567, который `cp`, `rsync`<!--ru-->
-и резервное копирование переносят как есть, а gzip-хранилище держит стандартные файлы `.gz`, которые читает `zcat`.<!--ru-->
+Compression, encryption and deduplication are implementations of the same interface, `IStorage`, so the code that<!--en-->
+saves and reads does not change. By default the files stay plain files: `<root>/123/456/7.dt` is the file with<!--en-->
+id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storage keeps standard `.gz` files that `zcat` reads.<!--en-->
+Сжатие, шифрование и дедупликация — реализации того же интерфейса `IStorage`, поэтому код, который сохраняет<!--ru-->
+и читает, не меняется. По умолчанию файлы остаются обычными файлами: `<root>/123/456/7.dt` — это файл с id 1234567,<!--ru-->
+который `cp`, `rsync` и резервное копирование переносят как есть, а gzip-хранилище держит стандартные файлы `.gz`, которые читает `zcat`.<!--ru-->
 
 **${en:'Questions and feedback', ru:'Вопросы и отзывы'}:** [Discussions](${repo}/discussions) · **${en:'bugs', ru:'ошибки'}:** [Issues](${repo}/issues/new/choose) · ${en:'English or Russian', ru:'на русском или английском'}
 
-${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержание'}", ordered = "true", numbering-style = "dotted")}
+${widget:details(summary="<b>${en:'Table of contents', ru:'Содержание'}</b>")}
+
+${widget:tableOfContents(ordered = "true", numbering-style = "dotted")}
+
+${widget:endDetails}
 
 ## ${en:'Why FileStorage', ru:'Зачем нужен FileStorage'}
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `PackStorage` packs small files into a few large ones, `DeduplicatingStorage` stores equal files once, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.<!--en-->
-- **Один интерфейс, несколько хранилищ.** `FileStorage` хранит файлы на диске, `MemoryStorage` — в памяти для тестов, `GzipProxyStorage` сжимает поверх любого другого хранилища, `EncryptedProxyStorage` шифрует, `RecordStorage` складывает крошечные значения в несколько файлов, `PackStorage` — небольшие файлы в несколько больших, `DeduplicatingStorage` хранит одинаковые файлы один раз, `FallbackStorage` переводит работающее приложение с одного хранилища на другое, а `ReadOnlyFileStorage` читает хранилище другого приложения, ничего в нём не меняя. Код, написанный для `IStorage`, не знает, какое из них ему досталось.<!--ru-->
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.<!--en-->
 - **Сохранение — всё или ничего.** Файл пишется под временным именем рядом с целевым и переименовывается поверх него: читатель никогда не видит недописанный файл, а неудачное сохранение оставляет прежнюю версию. С `syncOnSave` (по умолчанию) данные оказываются на диске до переименования, поэтому и отключение питания не оставит под этим именем пустой файл.<!--ru-->
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.<!--en-->
 - **Файлы, которые следуют за транзакцией.** `stage()` записывает новую версию, не показывая её; `commit()` после коммита базы делает её текущей, `discard()` после отката выбрасывает.<!--ru-->
+- **One interface, several storages.** Compressed, encrypted, with equal files stored once, or in memory for tests: code written against `IStorage` does not know which one it has. See [Which storage to use](#which-storage-to-use).<!--en-->
+- **Один интерфейс, несколько хранилищ.** Со сжатием, с шифрованием, с одинаковыми файлами в одном экземпляре или в памяти для тестов: код, написанный для `IStorage`, не знает, какое из них ему досталось. См. [Какое хранилище выбрать](#какое-хранилище-выбрать).<!--ru-->
 - **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.<!--en-->
 - **SHA-256 каждого сохранения** считается по ходу чтения входного потока, без второго прохода: храните его рядом с id, чтобы потом проверить файл.<!--ru-->
 - **Streams of any size.** Nothing is held in memory: a save copies through one buffer, and a test streams a file over 4 GB on request.<!--en-->
@@ -62,6 +65,12 @@ ${widget:tableOfContents(title = "${en:'Table of contents', ru:'Содержан
 - **Формат, к которому можно откатиться.** Структура каталогов и все служебные файлы остаются читаемыми для старых версий, а хранилище отказывается открыть корень, настроенный под другую структуру, вместо того чтобы смешать две.<!--ru-->
 - **Thread-safe, Java 17+, one small dependency:** [Nanolog](https://github.com/nanolaba/nanolog) for logging, which has no dependencies of its own. Every mutant of [pitest](https://pitest.org/) is killed by the tests, and the build fails if one survives.<!--en-->
 - **Потокобезопасна, Java 17+, одна маленькая зависимость:** [Nanolog](https://github.com/nanolaba/nanolog) для логирования, у которого своих зависимостей нет. Тесты убивают каждого мутанта [pitest](https://pitest.org/), и сборка падает, если хоть один выжил.<!--ru-->
+
+### ${en:'When it does not fit', ru:'Когда не подходит'}
+
+- ${en:'The ids are not `Long`: UUIDs and strings are not supported.', ru:'Id — не `Long`: UUID и строки не поддерживаются.'}
+- ${en:'The files have to be in S3 or another cloud: today they are on a disk of the server or in memory', ru:'Файлы должны лежать в S3 или другом облаке: сейчас они хранятся на диске сервера или в памяти'} ([#15](${repo}/issues/15)).
+- ${en:'You need a range from the middle of a file, as for an HTTP `Range` request: a stream starts at the beginning, and only `readTail()` reads the end alone.', ru:'Нужен кусок из середины файла, как для HTTP-запроса с `Range`: поток читается с начала, и только `readTail()` читает отдельно конец.'}
 
 ## ${en:'Installation', ru:'Установка'}
 
@@ -87,7 +96,10 @@ ${en:'The library needs Java 17 or newer.', ru:'Библиотеке нужна 
 
 ## ${en:'Quick start', ru:'Быстрый старт'}
 
-${widget:import(path='${examples}/QuickStartExample.java', region='quickstart', wrap='true')}
+```java
+${widget:import(path='${examples}/QuickStartExample.java', region='library-imports')}
+${widget:import(path='${examples}/QuickStartExample.java', region='jdk-imports')}
+${widget:import(path='${examples}/QuickStartExample.java', region='quickstart')}```
 
 Configure a storage with its setters and call `init()` before use; that is also how a Spring bean with<!--en-->
 `init-method="init"` sets it up (see [Spring](#spring)). The id `1234567` is cut into groups of three digits:<!--en-->
@@ -95,6 +107,20 @@ every group but the last is a directory, the last one the file name, so the file
 Хранилище настраивается сеттерами, перед использованием вызывается `init()`; так же его настраивает<!--ru-->
 Spring-бин с `init-method="init"` (см. [Spring](#spring)). Id `1234567` разрезается на группы по три цифры:<!--ru-->
 каждая группа, кроме последней, — каталог, последняя — имя файла, поэтому файл — `<root>/123/456/7.dt`.<!--ru-->
+
+## ${en:'Which storage to use', ru:'Какое хранилище выбрать'}
+
+| ${en:'You need', ru:'Нужно'} | ${en:'Use', ru:'Возьмите'} |
+|---|---|
+| ${en:'files on disk, one per id', ru:'файлы на диске, по одному на id'} | [`FileStorage`](#filestorage) |
+| ${en:'the same interface in tests, without a disk', ru:'тот же интерфейс в тестах, без диска'} | [`MemoryStorage`](#memorystorage) |
+| ${en:'less disk space for text, XML or JSON', ru:'меньше места на диске для текста, XML или JSON'} | [`GzipProxyStorage`](#gzipproxystorage) ${en:'over a `FileStorage`', ru:'поверх `FileStorage`'} |
+| ${en:'files that nobody reads without the key', ru:'файлы, которые никто не прочитает без ключа'} | [`EncryptedProxyStorage`](#encryptedproxystorage)${en:', under the `GzipProxyStorage` if there is one', ru:', под `GzipProxyStorage`, если он есть'} |
+| ${en:'one copy of a file that is attached many times', ru:'один экземпляр файла, приложенного много раз'} | [`DeduplicatingStorage`](#deduplicatingstorage) |
+| ${en:'a hash or another tiny value for every id', ru:'хеш или другое крошечное значение на каждый id'} | [`RecordStorage`](#recordstorage) |
+| ${en:'very many small files', ru:'очень много небольших файлов'} | [`PackStorage`](#packstorage), *${en:'not released yet', ru:'ещё не выпущено'}* |
+| ${en:'to read what another application stores', ru:'читать то, что хранит другое приложение'} | [`ReadOnlyFileStorage`](#readonlyfilestorage) |
+| ${en:'to change the storage while the application works', ru:'сменить хранилище, не останавливая приложение'} | [`FallbackStorage`](${en:'#moving-a-running-application-to-another-storage', ru:'#перевод-работающего-приложения-на-другое-хранилище'}) |
 
 ## ${en:'Storages', ru:'Хранилища'}
 
@@ -271,6 +297,9 @@ ${widget:import(path='${examples}/RecordsExample.java', region='records', wrap='
 - `getStorageInfo()` пересчитывает записи при каждом вызове; истории по дням нет.<!--ru-->
 
 ### PackStorage
+
+*Not released yet: version ${stableVersion} does not have it. To try it, [build ${devVersion} from source](#building-from-source).*<!--en-->
+*Ещё не выпущено: в версии ${stableVersion} его нет. Чтобы попробовать, [соберите ${devVersion} из исходников](#сборка-из-исходников).*<!--ru-->
 
 A small file costs a `FileStorage` a file of at least one disk block, and often a directory. A `PackStorage` keeps<!--en-->
 files of up to 1 MB one after another in a few large ones, for thumbnails, signatures, letters or JSON; larger files<!--en-->

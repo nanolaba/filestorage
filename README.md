@@ -9,64 +9,78 @@
 [![API documentation on javadoc.io](https://img.shields.io/badge/javadoc-1.1-blue.svg)](https://javadoc.io/doc/com.nanolaba/filestorage/1.1)
 [![Java 17 or newer](https://img.shields.io/badge/java-17+-blue.svg)](https://adoptium.net/)
 [![Every mutant of pitest is killed](https://img.shields.io/badge/mutation_coverage-100%25-brightgreen.svg)](https://pitest.org/)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nanolaba/filestorage/badge)](https://scorecard.dev/viewer/?uri=github.com/nanolaba/filestorage)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-# FileStorage: files by a numeric id for Java
+# FileStorage: a Java file storage library for attachments
 
-**FileStorage** is a small Java 17 library that keeps files ("blobs") by a `Long` id behind one interface,
-`IStorage`: on disk, one file per id in a directory tree; in memory, for tests; gzip-compressed or
-encrypted over either; with equal files stored once; or, for small files and tiny values, packed into a few large files. It is made
-for the attachments of an application whose database refers to them by id: a save never leaves a half-written file,
-a staged save follows a database transaction, every save reports
-the SHA-256 of its content, and the storage can keep statistics by day of what it holds.
+**FileStorage** is a small Java 17 library for the files your database refers to by a numeric id: attachments, scans,
+generated documents. It keeps them on the local disk and takes care of what a plain `Files.copy` leaves to you:
+a save never leaves a half-written file, a failed one keeps the previous version, and a staged one shows the file
+only when you commit it, after the database transaction. Every save returns the SHA-256 of the content.
 
-The files stay plain files: `<root>/123/456/7.dt` is the file with id 1234567, which `cp`, `rsync`
-and a backup copy as they are, and a gzip storage keeps standard `.gz` files that `zcat` reads.
+Compression, encryption and deduplication are implementations of the same interface, `IStorage`, so the code that
+saves and reads does not change. By default the files stay plain files: `<root>/123/456/7.dt` is the file with
+id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storage keeps standard `.gz` files that `zcat` reads.
 
 **Questions and feedback:** [Discussions](https://github.com/nanolaba/filestorage/discussions) · **bugs:** [Issues](https://github.com/nanolaba/filestorage/issues/new/choose) · English or Russian
 
-## Table of contents
+<details>
+<summary><b>Table of contents</b></summary>
+
+
 - 1 [Why FileStorage](#why-filestorage)
+	- 1.1 [When it does not fit](#when-it-does-not-fit)
 - 2 [Installation](#installation)
 - 3 [Quick start](#quick-start)
-- 4 [Storages](#storages)
-	- 4.1 [FileStorage](#filestorage)
-	- 4.2 [MemoryStorage](#memorystorage)
-	- 4.3 [GzipProxyStorage](#gzipproxystorage)
-	- 4.4 [EncryptedProxyStorage](#encryptedproxystorage)
-	- 4.5 [ReadOnlyFileStorage](#readonlyfilestorage)
-	- 4.6 [RecordStorage](#recordstorage)
-	- 4.7 [PackStorage](#packstorage)
-	- 4.8 [DeduplicatingStorage](#deduplicatingstorage)
-- 5 [Saving](#saving)
-	- 5.1 [Content the application produces: write](#content-the-application-produces-write)
-	- 5.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
-- 6 [Reading, listing and deleting](#reading-listing-and-deleting)
-- 7 [Errors](#errors)
-- 8 [Durability](#durability)
-- 9 [Statistics](#statistics)
-- 10 [Spring](#spring)
-- 11 [Moving a running application to another storage](#moving-a-running-application-to-another-storage)
-- 12 [Moving a storage to gzip](#moving-a-storage-to-gzip)
-- 13 [Compatibility of the format](#compatibility-of-the-format)
-- 14 [Logging](#logging)
-- 15 [Thread safety](#thread-safety)
-- 16 [Building from source](#building-from-source)
-- 17 [Changelog](#changelog)
-- 18 [License](#license)
+- 4 [Which storage to use](#which-storage-to-use)
+- 5 [Storages](#storages)
+	- 5.1 [FileStorage](#filestorage)
+	- 5.2 [MemoryStorage](#memorystorage)
+	- 5.3 [GzipProxyStorage](#gzipproxystorage)
+	- 5.4 [EncryptedProxyStorage](#encryptedproxystorage)
+	- 5.5 [ReadOnlyFileStorage](#readonlyfilestorage)
+	- 5.6 [RecordStorage](#recordstorage)
+	- 5.7 [PackStorage](#packstorage)
+	- 5.8 [DeduplicatingStorage](#deduplicatingstorage)
+- 6 [Saving](#saving)
+	- 6.1 [Content the application produces: write](#content-the-application-produces-write)
+	- 6.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
+- 7 [Reading, listing and deleting](#reading-listing-and-deleting)
+- 8 [Errors](#errors)
+- 9 [Durability](#durability)
+- 10 [Statistics](#statistics)
+- 11 [Spring](#spring)
+- 12 [Moving a running application to another storage](#moving-a-running-application-to-another-storage)
+- 13 [Moving a storage to gzip](#moving-a-storage-to-gzip)
+- 14 [Compatibility of the format](#compatibility-of-the-format)
+- 15 [Logging](#logging)
+- 16 [Thread safety](#thread-safety)
+- 17 [Building from source](#building-from-source)
+- 18 [Changelog](#changelog)
+- 19 [License](#license)
 
+
+
+</details>
 
 ## Why FileStorage
 
-- **One interface, several storages.** `FileStorage` keeps files on disk, `MemoryStorage` in memory for tests, `GzipProxyStorage` compresses over any other storage, `EncryptedProxyStorage` encrypts, `RecordStorage` packs tiny values into a few files, `PackStorage` packs small files into a few large ones, `DeduplicatingStorage` stores equal files once, `FallbackStorage` moves a running application from one storage to another, and `ReadOnlyFileStorage` reads the storage of another application without changing it. Code written against `IStorage` does not know which one it has.
 - **A save is all or nothing.** The file is written under a temporary name next to its target and renamed over it: a reader never sees a half-written file, and a failed save leaves the previous version. With `syncOnSave` (the default) the data is on the disk before the rename, so a power loss cannot leave an empty file under the name either.
 - **Files that follow a transaction.** `stage()` writes a new version without showing it; `commit()` after the database commit makes it current, `discard()` after a rollback throws it away.
+- **One interface, several storages.** Compressed, encrypted, with equal files stored once, or in memory for tests: code written against `IStorage` does not know which one it has. See [Which storage to use](#which-storage-to-use).
 - **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.
 - **Streams of any size.** Nothing is held in memory: a save copies through one buffer, and a test streams a file over 4 GB on request.
 - **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: 64 MB of random bytes take 12 ms instead of 1.5 s. The size before compression is read from the end of the stored file, so `size()` does not decompress.
 - **Statistics by day.** Files and bytes added and removed per day, the totals and the free space of the volume, kept in CSV files next to the data; several instances and processes on one root add up, and a daily walk of the tree corrects what a crash lost.
 - **A format you can roll back.** The directory layout and every file the storage writes stay readable by older versions, and a storage refuses a root that was set up with another layout instead of mixing two.
 - **Thread-safe, Java 17+, one small dependency:** [Nanolog](https://github.com/nanolaba/nanolog) for logging, which has no dependencies of its own. Every mutant of [pitest](https://pitest.org/) is killed by the tests, and the build fails if one survives.
+
+### When it does not fit
+
+- The ids are not `Long`: UUIDs and strings are not supported.
+- The files have to be in S3 or another cloud: today they are on a disk of the server or in memory ([#15](https://github.com/nanolaba/filestorage/issues/15)).
+- You need a range from the middle of a file, as for an HTTP `Range` request: a stream starts at the beginning, and only `readTail()` reads the end alone.
 
 ## Installation
 
@@ -93,8 +107,16 @@ The library needs Java 17 or newer.
 ## Quick start
 
 ```java
+import com.nanolaba.filestorage.SaveResult;
+import com.nanolaba.filestorage.StorageFileNotFoundException;
+import com.nanolaba.filestorage.plain.FileStorage;
+
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
 FileStorage storage = new FileStorage();
-storage.setRootDirectory(root.toString());
+storage.setRootDirectory(root.toString());   // the directory of the files, here a Path
 storage.init();
 
 byte[] content = "Hello, storage".getBytes(StandardCharsets.UTF_8);
@@ -120,6 +142,20 @@ try {
 Configure a storage with its setters and call `init()` before use; that is also how a Spring bean with
 `init-method="init"` sets it up (see [Spring](#spring)). The id `1234567` is cut into groups of three digits:
 every group but the last is a directory, the last one the file name, so the file is `<root>/123/456/7.dt`.
+
+## Which storage to use
+
+| You need | Use |
+|---|---|
+| files on disk, one per id | [`FileStorage`](#filestorage) |
+| the same interface in tests, without a disk | [`MemoryStorage`](#memorystorage) |
+| less disk space for text, XML or JSON | [`GzipProxyStorage`](#gzipproxystorage) over a `FileStorage` |
+| files that nobody reads without the key | [`EncryptedProxyStorage`](#encryptedproxystorage), under the `GzipProxyStorage` if there is one |
+| one copy of a file that is attached many times | [`DeduplicatingStorage`](#deduplicatingstorage) |
+| a hash or another tiny value for every id | [`RecordStorage`](#recordstorage) |
+| very many small files | [`PackStorage`](#packstorage), *not released yet* |
+| to read what another application stores | [`ReadOnlyFileStorage`](#readonlyfilestorage) |
+| to change the storage while the application works | [`FallbackStorage`](#moving-a-running-application-to-another-storage) |
 
 ## Storages
 
@@ -319,6 +355,8 @@ try (InputStream in = hashes.readAsStream(1234567L)) {
 - `getStorageInfo()` counts the records on every call; there is no history by day.
 
 ### PackStorage
+
+*Not released yet: version 1.1 does not have it. To try it, [build 2.0-SNAPSHOT from source](#building-from-source).*
 
 A small file costs a `FileStorage` a file of at least one disk block, and often a directory. A `PackStorage` keeps
 files of up to 1 MB one after another in a few large ones, for thumbnails, signatures, letters or JSON; larger files
