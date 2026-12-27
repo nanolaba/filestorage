@@ -1,8 +1,6 @@
 package com.nanolaba.filestorage.plain;
 
 import java.io.IOException;
-import java.io.InterruptedIOException;
-import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -21,7 +19,7 @@ final class AtomicMove {
         void rename(Path source, Path target) throws IOException;
     }
 
-    private static final Rename ATOMIC = (source, target) ->
+    static final Rename ATOMIC = (source, target) ->
             Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 
     private AtomicMove() {
@@ -32,34 +30,23 @@ final class AtomicMove {
      * same target or holds it open without sharing: the rename is tried again for about two seconds then.
      */
     static void replace(Path source, Path target) throws IOException {
-        replace(source, target, ATOMIC, PAUSE_MILLIS);
+        replace(source, target, ATOMIC);
+    }
+
+    /**
+     * {@link #replace(Path, Path)} with the rename of each attempt given.
+     */
+    static void replace(Path source, Path target, Rename rename) throws IOException {
+        replace(source, target, rename, PAUSE_MILLIS);
     }
 
     /**
      * {@link #replace(Path, Path)} with the rename of each attempt and the pause after a refused one given.
      */
     static void replace(Path source, Path target, Rename rename, long pauseMillis) throws IOException {
-        for (int attempt = 1; ; attempt++) {
-            try {
-                rename.rename(source, target);
-                return;
-            } catch (AccessDeniedException e) {
-                if (attempt >= ATTEMPTS) {
-                    throw e;
-                }
-                pause(e, pauseMillis);
-            }
-        }
-    }
-
-    private static void pause(IOException cause, long millis) throws InterruptedIOException {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            InterruptedIOException interrupted = new InterruptedIOException("Interrupted while renaming a file");
-            interrupted.addSuppressed(cause);
-            throw interrupted;
-        }
+        RefusedAccess.retry(ATTEMPTS, pauseMillis, () -> {
+            rename.rename(source, target);
+            return null;
+        });
     }
 }

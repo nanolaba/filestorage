@@ -524,7 +524,7 @@ Where Spring commits the transaction, see [A file in a `@Transactional` method](
 
 ## Reading, listing and deleting
 
-- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.
+- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon. While one process replaces a file there, another may not find it for a few milliseconds; within one storage that can't happen.
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.
 - `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.
 - `delete(id)` of a missing file does nothing.
@@ -829,6 +829,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 **2.0-SNAPSHOT** (in development)
 
 - `PackStorage` keeps many small files in a few large ones, and `PackExport` takes them out of a backup.
+- Fixed: on Windows a `FileStorage` could fail to read a file, or not find it, at the moment a save replaced it; `size()` could then return 0 and `isExists()` `false`.
 
 **1.1**
 

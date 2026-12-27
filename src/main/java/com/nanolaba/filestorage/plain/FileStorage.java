@@ -19,6 +19,7 @@ import java.io.OutputStream;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -68,8 +69,14 @@ public class FileStorage implements IStorage, AutoCloseable {
     private static final boolean WINDOWS = File.separatorChar == '\\';
 
     /**
-     * Whether the storage runs on Windows, where {@link #forceDirectory} does nothing; a field, so that the tests take
-     * both ways on every system.
+     * How many times, 10 ms apart, a file is looked for that Windows refuses: a replace by another process takes a few
+     * milliseconds, and a file that stays refused must not hold the reader up for long.
+     */
+    private static final int LOOKS = 20;
+
+    /**
+     * Whether the storage runs on Windows, where {@link #forceDirectory} does nothing and {@link #look} looks twice; a
+     * field, so that the tests take both ways on every system.
      */
     boolean windows = WINDOWS;
 
@@ -100,9 +107,10 @@ public class FileStorage implements IStorage, AutoCloseable {
 
     /**
      * Makes "read the old version, replace or delete the file, count the change" one step for an id, so concurrent
-     * saves and deletes of the same file keep the statistics exact.
+     * saves and deletes of the same file keep the statistics exact. Without statistics only the rename itself runs
+     * under the lock, for {@link #look}.
      */
-    private final IdLocks locks = new IdLocks();
+    final IdLocks locks = new IdLocks();
 
     private int maxSubdirNameLength = 3;
     private int bufferSize = 64 * 1024;
@@ -721,7 +729,11 @@ public class FileStorage implements IStorage, AutoCloseable {
                         return null;
                     });
                 } else {
-                    AtomicMove.replace(temp, file);
+                    // Locked for each attempt, not for the pauses: a file that a reader holds open keeps nobody waiting.
+                    AtomicMove.replace(temp, file, (source, target) -> locks.withLock(id, () -> {
+                        AtomicMove.ATOMIC.rename(source, target);
+                        return null;
+                    }));
                 }
             } catch (IOException e) {
                 throw new StorageException("Can't save file for id '" + id + "'", e, id);
@@ -809,7 +821,7 @@ public class FileStorage implements IStorage, AutoCloseable {
     public InputStream readAsStream(Long id) throws StorageException {
         Objects.requireNonNull(id, "id");
         try {
-            return Files.newInputStream(path(id));
+            return look(id, Files::newInputStream);
         } catch (NoSuchFileException e) {
             throw new StorageFileNotFoundException(id);
         } catch (IOException e) {
@@ -821,7 +833,7 @@ public class FileStorage implements IStorage, AutoCloseable {
     public FileTail readTail(Long id, int maxBytes) throws StorageException {
         Objects.requireNonNull(id, "id");
         // One open file, so the size and the bytes are of the same version even if a save replaces the file meanwhile.
-        try (SeekableByteChannel file = Files.newByteChannel(path(id))) {
+        try (SeekableByteChannel file = look(id, Files::newByteChannel)) {
             long size = file.size();
             int length = (int) Math.min(maxBytes, size);
             file.position(size - length);
@@ -865,7 +877,7 @@ public class FileStorage implements IStorage, AutoCloseable {
     public long size(Long id) throws StorageException {
         Objects.requireNonNull(id, "id");
         try {
-            return Files.size(path(id));
+            return look(id, Files::size);
         } catch (NoSuchFileException e) {
             return 0L;
         } catch (IOException e) {
@@ -876,7 +888,37 @@ public class FileStorage implements IStorage, AutoCloseable {
     @Override
     public boolean isExists(Long id) throws StorageException {
         Objects.requireNonNull(id, "id");
-        return Files.exists(path(id));
+        try {
+            look(id, Files::size);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * What is asked of a file by its path.
+     */
+    interface Look<T> {
+        T at(Path file) throws IOException;
+    }
+
+    /**
+     * Opens the file or asks something about it. On Windows a rename over a file is not atomic for others: for a few
+     * milliseconds its name is refused or not found at all. So there a look that fails in this way is repeated under
+     * the lock of the id, where no save of this storage is renaming, and what another process causes to be refused is
+     * tried for a while.
+     */
+    <T> T look(Long id, Look<T> look) throws IOException {
+        Path file = path(id);
+        try {
+            return look.at(file);
+        } catch (NoSuchFileException | AccessDeniedException e) {
+            if (!windows) {
+                throw e;
+            }
+            return RefusedAccess.retry(LOOKS, 10, () -> locks.withLock(id, () -> look.at(file)));
+        }
     }
 
     /**

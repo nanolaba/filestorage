@@ -440,8 +440,8 @@ Where Spring commits the transaction, see [A file in a `@Transactional` method](
 
 ## ${en:'Reading, listing and deleting', ru:'Чтение, перечисление и удаление'}
 
-- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon.<!--en-->
-- `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл в `FileStorage` нельзя заменить, пока открыт его поток: сохранение повторяет попытки около двух секунд и завершается ошибкой, поэтому закрывайте потоки сразу.<!--ru-->
+- `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon. While one process replaces a file there, another may not find it for a few milliseconds; within one storage that can't happen.<!--en-->
+- `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл в `FileStorage` нельзя заменить, пока открыт его поток: сохранение повторяет попытки около двух секунд и завершается ошибкой, поэтому закрывайте потоки сразу. Пока один процесс заменяет там файл, другой может несколько миллисекунд его не находить; внутри одного хранилища такого не бывает.<!--ru-->
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.<!--en-->
 - `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.<!--ru-->
 - `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.<!--en-->
@@ -749,6 +749,7 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
 - ${en:'`PackStorage` keeps many small files in a few large ones, and `PackExport` takes them out of a backup.', ru:'`PackStorage` хранит множество небольших файлов в нескольких больших, а `PackExport` достаёт их из резервной копии.'}
+- ${en:'Fixed: on Windows a `FileStorage` could fail to read a file, or not find it, at the moment a save replaced it; `size()` could then return 0 and `isExists()` `false`.', ru:'Исправлено: в Windows `FileStorage` мог не прочитать или не найти файл в тот миг, когда сохранение его заменяло; `size()` мог тогда вернуть 0, а `isExists()` — `false`.'}
 
 ${widget:endIf}
 **1.1**
