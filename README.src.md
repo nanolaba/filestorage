@@ -119,7 +119,7 @@ Spring-бин с `init-method="init"` (см. [Spring](#spring)). Id `1234567` р
 | ${en:'very many small files', ru:'очень много небольших файлов'} | [`PackStorage`](#packstorage), *${en:'not released yet', ru:'ещё не выпущено'}* |
 | ${en:'small files in the database, without a shared disk', ru:'небольшие файлы в базе данных, без общего диска'} | [`JdbcStorage`](#jdbcstorage), *${en:'not released yet', ru:'ещё не выпущено'}* |
 | ${en:'to read what another application stores', ru:'читать то, что хранит другое приложение'} | [`ReadOnlyFileStorage`](#readonlyfilestorage) |
-| to read a `PackStorage` while another application writes it | [`ReadOnlyPackStorage`](#readonlypackstorage), *not released yet* |<!--en-->
+| ${en:'to read a `PackStorage` while another application writes it', ru:'читать `PackStorage`, пока в него пишет другое приложение'} | [`ReadOnlyPackStorage`](#readonlypackstorage), *${en:'not released yet', ru:'ещё не выпущено'}* |
 | ${en:'to change the storage while the application works', ru:'сменить хранилище, не останавливая приложение'} | [`FallbackStorage`](${en:'#moving-a-running-application-to-another-storage', ru:'#перевод-работающего-приложения-на-другое-хранилище'}) |
 
 ## ${en:'Storages', ru:'Хранилища'}
@@ -333,7 +333,7 @@ ${widget:import(path='${examples}/PackExample.java', region='pack', wrap='true')
 | `syncOnSave` | `true` | ${en:'Whether a save or a delete returns only once it is on the disk.', ru:'Возвращаются ли сохранение и удаление только после того, как изменение оказалось на диске.'} |
 
 - **Only one `PackStorage` can open a root.** `init()` locks it. Other processes can read it with a [`ReadOnlyPackStorage`](#readonlypackstorage). Close the writer when done. Spring does it by itself. If the process is killed, the next `init()` reads the last segment again and recovers the saved files.<!--en-->
-- **Корень открыт у одного экземпляра в одном процессе**, даже только для чтения: `init()` блокирует его и отказывает всем остальным. `ReadOnlyFileStorage` его не читает. В конце хранилище нужно закрыть; Spring делает это сам. Убитый процесс не теряет ничего из сохранённого: следующий `init()` перечитает последний сегмент.<!--ru-->
+- **Корень может открыть только один `PackStorage`.** `init()` его блокирует. Другие процессы могут читать его через [`ReadOnlyPackStorage`](#readonlypackstorage). В конце пишущее хранилище нужно закрыть; Spring делает это сам. Если процесс убит, следующий `init()` перечитает последний сегмент и восстановит сохранённые файлы.<!--ru-->
 - **Call `rebuild()` regularly**, say every night: a delete or a replace leaves the old content where it is. `rebuild()` copies the files out of every segment that is more than half garbage and deletes the segment, while files are saved and read. It needs free space for the copies, at most half a segment at a time.<!--en-->
 - **Регулярно вызывайте `rebuild()`**, например каждую ночь: удаление и замена оставляют старое содержимое на месте. `rebuild()` копирует файлы из каждого сегмента, где мусора больше половины, и удаляет этот сегмент; файлы в это время можно сохранять и читать. Для копий нужно свободное место, не больше половины сегмента за раз.<!--ru-->
 - **Back up the root with any tool, but not while `rebuild()` runs:** a file could move from a segment that is not copied yet into one that is. A full segment never changes, so an incremental backup copies only the new ones. Leave out `storage.lock`, which Windows lets nobody read while the storage is open; the `.idx` files may be missing too.<!--en-->
@@ -366,27 +366,39 @@ java -cp filestorage.jar:nanolog.jar com.nanolaba.filestorage.plain.PackExport <
 To move between a `FileStorage` and a `PackStorage`, in either direction, use a [`FallbackStorage`](#moving-a-running-application-to-another-storage).<!--en-->
 Переехать с `FileStorage` на `PackStorage` или обратно помогает [`FallbackStorage`](#перевод-работающего-приложения-на-другое-хранилище).<!--ru-->
 
-### ReadOnlyPackStorage<!--en-->
-<!--en-->
+### ReadOnlyPackStorage
+
 *Not released yet. To try it, [build ${devVersion} from source](#building-from-source).*<!--en-->
-<!--en-->
+*Ещё не выпущено. Чтобы попробовать, [соберите ${devVersion} из исходников](#сборка-из-исходников).*<!--ru-->
+
 To read the files of a [`PackStorage`](#packstorage) while another application writes them, open the same root<!--en-->
 with a `ReadOnlyPackStorage`. It takes no lock on the root and writes nothing.<!--en-->
-<!--en-->
-${widget:import(path='${examples}/ReadOnlyPackStorageExampleTest.java', region='readonlypack', wrap='true')}<!--en-->
-<!--en-->
+Чтобы читать файлы [`PackStorage`](#packstorage), пока в него пишет другое приложение, откройте тот же корень<!--ru-->
+через `ReadOnlyPackStorage`. Он не блокирует корень и ничего в него не пишет.<!--ru-->
+
+${widget:import(path='${examples}/ReadOnlyPackStorageExampleTest.java', region='readonlypack', wrap='true')}
+
 If the writer uses a `largeStorage`, give the reader a read-only storage over the same files, as above.<!--en-->
 Otherwise leave out `large` and the call to `setLargeStorage()`. `init()` refuses a missing root.<!--en-->
-<!--en-->
+Если у пишущего хранилища есть `largeStorage`, задайте его и здесь: хранилище только для чтения над теми же<!--ru-->
+файлами, как в примере. Если нет, уберите `large` и вызов `setLargeStorage()`. Отсутствующий корень `init()`<!--ru-->
+отвергает.<!--ru-->
+
 The reader keeps its own index and follows the log before every read, even when the writer moves files during<!--en-->
 `rebuild()`. On the same machine, a read after a successful `save()` sees the new version. Over NFS or SMB it<!--en-->
 may appear later.<!--en-->
-<!--en-->
+Читающее хранилище держит свой индекс и перед каждым чтением дочитывает журнал, даже если `rebuild()` в это<!--ru-->
+время переносит файлы. На той же машине чтение после успешного `save()` видит новую версию. Через NFS или SMB<!--ru-->
+она может появиться позже.<!--ru-->
+
 During a save or delete the reader can see a complete entry before the writer forces it to disk. If that fails<!--en-->
 and the writer withdraws the entry, the next read sees the previous version again.<!--en-->
-<!--en-->
+Во время сохранения или удаления можно увидеть запись, которая уже дописана, но ещё не принудительно записана<!--ru-->
+на диск. Если это не удастся и пишущий процесс её отзовёт, следующее чтение снова увидит прежнюю версию.<!--ru-->
+
 `save()`, `stage()`, `write()`, `delete()` and `rebuild()` throw `UnsupportedOperationException`.<!--en-->
-<!--en-->
+`save()`, `stage()`, `write()`, `delete()` и `rebuild()` бросают `UnsupportedOperationException`.<!--ru-->
+
 ### DeduplicatingStorage
 
 ${en:'Stores equal files once: a content is kept under its SHA-256, and an id only refers to it. For files that come again and again, such as a form or a scan attached to many letters:', ru:'Хранит одинаковые файлы один раз: содержимое лежит под своим SHA-256, а id только ссылается на него. Для файлов, которые приходят снова и снова, например бланка или скана, приложенного ко многим письмам:'}
@@ -515,7 +527,7 @@ Where Spring commits the transaction, see [A file in a `@Transactional` method](
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.<!--en-->
 - `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.<!--ru-->
 - `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `ReadOnlyPackStorage`, `DeduplicatingStorage`, `JdbcStorage` and an `EncryptedProxyStorage` over one of them implement it.<!--en-->
-- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage`, `JdbcStorage` и в `EncryptedProxyStorage` поверх любого из них.<!--ru-->
+- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `ReadOnlyPackStorage`, `DeduplicatingStorage`, `JdbcStorage` и в `EncryptedProxyStorage` поверх любого из них.<!--ru-->
 - `delete(id)` of a missing file does nothing.<!--en-->
 - `delete(id)` отсутствующего файла ничего не делает.<!--ru-->
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.<!--en-->
@@ -823,7 +835,7 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
 - ${en:'`PackStorage` keeps many small files in a few large ones, and `PackExport` takes them out of a backup.', ru:'`PackStorage` хранит множество небольших файлов в нескольких больших, а `PackExport` достаёт их из резервной копии.'}
-- `ReadOnlyPackStorage` reads a `PackStorage` while another process writes it.<!--en-->
+- ${en:'`ReadOnlyPackStorage` reads a `PackStorage` while another process writes it.', ru:'`ReadOnlyPackStorage` читает `PackStorage`, пока в него пишет другой процесс.'}
 - ${en:'`JdbcStorage` keeps small files in a table of a database, where they can follow the transaction of the application by themselves.', ru:'`JdbcStorage` хранит небольшие файлы в таблице базы данных, где они могут сами следовать за транзакцией приложения.'}
 - ${en:'Fixed: on Windows a `FileStorage` could fail to read a file, or not find it, at the moment a save replaced it; `size()` could then return 0 and `isExists()` `false`.', ru:'Исправлено: в Windows `FileStorage` мог не прочитать или не найти файл в тот миг, когда сохранение его заменяло; `size()` мог тогда вернуть 0, а `isExists()` — `false`.'}
 
