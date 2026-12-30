@@ -120,60 +120,37 @@ record PackSegment(int number, Path file, long salt) {
      * A commit counts only if its content does.
      */
     Entries entries() throws IOException {
-        List<PackEntry> entries = new ArrayList<>(listed());
-        int listed = entries.size();
-        Set<Integer> offsets = new HashSet<>();
-        for (PackEntry entry : entries) {
-            offsets.add(entry.offset());
-        }
-        int offset = new Entries(entries, true).end();
-        int damagedFrom = offset;
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
-            InputStream in = new BufferedInputStream(Channels.newInputStream(channel.position(offset)));
-            while (true) {
-                in.mark(Integer.MAX_VALUE);
-                PackEntry entry = PackEntry.decode(in.readNBytes(PackEntry.HEADER_SIZE), offset, salt);
-                if (entry != null && isWhole(entry, in, offsets)) {
-                    if (damagedFrom < offset) {
-                        LOG.warn("The segment {} is damaged from byte {} to {}: a file saved there is lost, or an older "
-                                + "version of it is back", file, damagedFrom, offset);
-                    }
-                    entries.add(entry);
-                    offsets.add(offset);
-                    offset = entry.end();
-                    damagedFrom = offset;
-                } else {
-                    in.reset();
-                    if (in.readNBytes(8).length < 8) {
-                        return new Entries(entries, entries.size() == listed);
-                    }
-                    offset += 8;
-                }
-            }
-        }
+        Tail tail = new Tail();
+        List<PackEntry> entries = tail.next(false);
+        return new Entries(entries, tail.last == null);
     }
 
     /**
-     * The reader of a segment still being written. Only the offsets of staged files can be needed by later commits.
+     * The reader of a segment that may still be written: every call gives the entries added since the last one.
      */
     final class Tail {
 
+        /** Only the offsets of staged files can be needed by later commits. */
         private final Set<Integer> staged = new HashSet<>();
         private int offset = HEADER_SIZE;
+        /** Listed entries have already been forced to disk. Only an unlisted append can be withdrawn. */
         private PackEntry last;
 
         /**
-         * Reads up to the first incomplete entry. A failed append can be replaced with one of exactly the same
-         * size. Return null if we need to rebuild the index, since the older version can be in another segment.
+         * Reads the entries that are whole. The one at the end may still be written, so the next call begins with it.
+         *
+         * @param sealed whether nothing is added any more
+         * @return {@code null} if the index must be made anew: the last entry was withdrawn, and the older version can be
+         * in another segment, or a sealed segment ends with a damaged entry, which its list may know
          */
         List<PackEntry> next(boolean sealed) throws IOException {
             List<PackEntry> entries = new ArrayList<>();
             if (offset == HEADER_SIZE) {
-                // Listed entries have already been forced to disk. Only an unlisted append can be withdrawn.
-                for (PackEntry entry : listed()) {
-                    add(entries, entry);
-                }
+                entries.addAll(listed());
+                entries.forEach(this::remember);
             }
+            int listed = entries.size();
+            int end = listed == 0 ? offset : entries.get(listed - 1).end();
             try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
                 // Limit this pass before checking the last header. An append withdrawn after the check must
                 // not be passed over on the way to a later one.
@@ -185,39 +162,67 @@ record PackSegment(int number, Path file, long salt) {
                         return null;
                     }
                 }
-                if (offset != limit) {
-                    InputStream in = new BufferedInputStream(Channels.newInputStream(channel.position(offset)));
-                    do {
-                        PackEntry entry = PackEntry.decode(in.readNBytes(PackEntry.HEADER_SIZE), offset, salt);
-                        if (entry == null || entry.end() > limit || !isWhole(entry, in, staged)) {
-                            // Recover a damaged, sealed segment in a new index, never replay it over a live one.
-                            return sealed ? null : entries;
-                        }
-                        add(entries, entry);
-                        last = entry;
-                    } while (offset != limit);
+                if (end != limit) {
+                    read(channel.position(end), end, limit, entries);
                 }
+                if (entries.size() > listed) {
+                    last = entries.get(entries.size() - 1);
+                    end = last.end();
+                }
+                // Not before everything is read: a call that failed is repeated.
+                offset = end;
+                return sealed && end != limit ? null : entries;
             }
-            return entries;
         }
 
-        private void add(List<PackEntry> entries, PackEntry entry) {
-            entries.add(entry);
+        /**
+         * Entries are written one after another, so one that is damaged though a whole one follows below the limit is not
+         * being written any more, and is passed over.
+         */
+        private void read(FileChannel channel, int from, long limit, List<PackEntry> entries) throws IOException {
+            InputStream in = new BufferedInputStream(Channels.newInputStream(channel));
+            int position = from;
+            int damagedFrom = from;
+            while (true) {
+                in.mark(Integer.MAX_VALUE);
+                PackEntry entry = PackEntry.decode(in.readNBytes(PackEntry.HEADER_SIZE), position, salt);
+                if (entry != null && entry.end() > limit) {
+                    return;
+                }
+                if (entry != null && isWhole(entry, in, staged)) {
+                    if (damagedFrom < position) {
+                        LOG.warn("The segment {} is damaged from byte {} to {}: a file saved there is lost, or an older "
+                                + "version of it is back", file, damagedFrom, position);
+                    }
+                    entries.add(entry);
+                    remember(entry);
+                    position = entry.end();
+                    damagedFrom = position;
+                } else {
+                    in.reset();
+                    if (in.readNBytes(8).length < 8) {
+                        return;
+                    }
+                    position += 8;
+                }
+            }
+        }
+
+        private void remember(PackEntry entry) {
             if (entry.kind() == PackEntry.Kind.STAGED) {
                 staged.add(entry.offset());
             }
-            offset = entry.end();
         }
     }
 
-    private boolean isWhole(PackEntry entry, InputStream in, Set<Integer> offsets) throws IOException {
+    private boolean isWhole(PackEntry entry, InputStream in, Set<Integer> staged) throws IOException {
         int size = entry.end() - entry.offset() - PackEntry.HEADER_SIZE;
         byte[] content = in.readNBytes(size);
         if (entry.kind().hasContent()) {
             return content.length == size && entry.isContent(Arrays.copyOf(content, entry.length()));
         }
         return entry.kind() != PackEntry.Kind.COMMIT || entry.targetSegment() != number
-                || offsets.contains(entry.targetOffset());
+                || staged.contains(entry.targetOffset());
     }
 
     /**

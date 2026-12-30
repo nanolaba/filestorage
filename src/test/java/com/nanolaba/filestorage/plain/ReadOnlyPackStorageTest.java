@@ -314,7 +314,7 @@ class ReadOnlyPackStorageTest {
 
             @Override
             List<Path> list(Path root) {
-                assertTrue(++calls <= 4, "the reader must give up");
+                assertTrue(++calls <= 3, "the reader must give up");
                 return calls == 1 ? List.of() : List.of(root.resolve("000001.pack"));
             }
         };
@@ -322,7 +322,7 @@ class ReadOnlyPackStorageTest {
         reader.init();
 
         StorageException failure = assertThrowsExactly(StorageException.class, () -> reader.size(1L));
-        assertEquals(4, disk.calls, "once at init and three times while reading");
+        assertEquals(3, disk.calls, "once at init and twice while reading");
         assertEquals(1L, failure.getFileId());
         assertInstanceOf(NoSuchFileException.class, failure.getCause());
     }

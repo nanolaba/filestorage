@@ -3,8 +3,11 @@ package com.nanolaba.filestorage.plain;
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 
 /**
  * The index of a reader of a live pack log. Only the last segment can grow and only its last entry can be
@@ -25,74 +28,99 @@ final class PackFollower {
     /**
      * List first. If a successor is there, the writer has finished the current segment and we can read it to
      * the end. Otherwise we must come back to this segment, even if the writer moves on in the meantime.
+     * <p>
+     * A segment that is gone when it is opened was compacted after the listing. What is current in it was copied to
+     * the end of the log before, so we read on to the end and list again until nothing is missing.
      */
     synchronized PackContents refresh() throws IOException {
-        for (int attempt = 0; ; attempt++) {
-            Set<Path> files = Set.copyOf(disk.list(root));
-            try {
-                View next = view;
-                // Never resume a partially applied scan after an I/O failure.
-                view = null;
-                if (next == null || !files.containsAll(next.files) || !next.follow(files)) {
-                    next = new View(disk);
-                    next.follow(files);
-                }
-                view = next;
-                return next.contents;
-            } catch (NoSuchFileException e) {
-                // A compaction between listing and opening a segment, or while looking up a commit.
-                if (attempt == 2) {
-                    throw e;
-                }
+        Set<Path> before = null;
+        while (true) {
+            Set<Path> files = Set.copyOf(RefusedAccess.look(() -> disk.list(root)));
+            View next = view;
+            // Never resume a partially applied scan after an I/O failure.
+            view = null;
+            if (next == null || !next.follow(files)) {
+                next = new View(disk);
+                next.follow(files);
             }
+            view = next;
+            if (next.missing == null) {
+                return next.contents;
+            }
+            if (files.equals(before)) {
+                // Listed again although it was not there: this is no compaction.
+                throw next.missing;
+            }
+            before = files;
         }
     }
 
     private static final class View {
 
         private final PackContents contents;
-        private Set<Path> files = Set.of();
+        /** The segments that have been read. */
+        private final Set<Path> files = new HashSet<>();
         private PackSegment last;
         private PackSegment.Tail tail;
+        /** Why a listed segment could not be read, or {@code null} if all of them were. */
+        private NoSuchFileException missing;
 
         View(PackDisk disk) {
             contents = new PackContents(disk);
         }
 
         /**
-         * False if the last entry changed. Replaying this segment alone cannot restore a file from an older one.
+         * False if the index must be made anew. If the last entry changed or its segment is gone, replaying the newer
+         * ones cannot restore a file from an older segment.
          */
         boolean follow(Set<Path> listed) throws IOException {
-            if (last != null) {
-                List<PackEntry> added = tail.next(listed.size() != files.size());
-                if (added == null) {
-                    return false;
-                }
-                contents.apply(last, added);
-            }
+            missing = null;
+            SortedMap<Integer, PackSegment> added = new TreeMap<>();
             for (Path file : listed) {
                 if (!files.contains(file)) {
-                    PackSegment segment = PackSegment.open(file);
+                    PackSegment segment = find(() -> PackSegment.open(file));
+                    if (segment != null) {
+                        added.put(segment.number(), segment);
+                    }
+                }
+            }
+            if (last != null) {
+                List<PackEntry> entries = find(() -> tail.next(!added.isEmpty()));
+                // A listing during a rollover may have missed a segment. If it belongs before one we already
+                // applied, replay in order so that the last version of each file still wins.
+                if (entries == null || !added.headMap(last.number()).isEmpty()) {
+                    return false;
+                }
+                contents.apply(last, entries);
+            }
+            for (PackSegment segment : added.values()) {
+                PackSegment.Tail start = segment.new Tail();
+                List<PackEntry> entries = find(() -> start.next(false));
+                if (entries != null) {
                     contents.segments.put(segment.number(), segment);
-                }
-            }
-            // A listing during a rollover may have missed a segment. If it belongs before one we already
-            // applied, replay in order so that the last version of each file still wins.
-            var newer = contents.segments.tailMap(last == null ? 0 : last.number(), false).values();
-            if (newer.size() != listed.size() - files.size()) {
-                return false;
-            }
-            for (PackSegment segment : newer) {
-                if (segment.number() == contents.segments.lastKey()) {
+                    contents.apply(segment, entries);
+                    files.add(segment.file());
                     last = segment;
-                    tail = segment.new Tail();
-                    contents.apply(segment, tail.next(false));
-                } else {
-                    contents.load(segment);
+                    tail = start;
                 }
             }
-            files = listed;
+            if (missing == null && files.size() != listed.size()) {
+                files.retainAll(listed);
+                contents.retain(files);
+            }
             return true;
+        }
+
+        /**
+         * What the look at a segment gives, or {@code null} if the segment is gone.
+         */
+        private <T> T find(RefusedAccess.Attempt<T> look) throws IOException {
+            try {
+                return RefusedAccess.look(look);
+            } catch (NoSuchFileException e) {
+                missing = e;
+                return null;
+            }
         }
     }
 }

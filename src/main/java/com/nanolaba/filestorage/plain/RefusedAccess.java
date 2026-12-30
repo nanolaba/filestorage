@@ -20,6 +20,14 @@ final class RefusedAccess {
     }
 
     /**
+     * Looks at a file that another process may be replacing or deleting: 20 times, 10 ms apart, since that takes a few
+     * milliseconds, and a file that stays refused must not hold the reader up for long.
+     */
+    static <T> T look(Attempt<T> action) throws IOException {
+        return retry(20, 10, action);
+    }
+
+    /**
      * Runs the attempt until it isn't refused, at most so many times and with a pause after each refusal; the last
      * refusal is thrown, and so is any other failure at once.
      */

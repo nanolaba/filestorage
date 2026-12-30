@@ -2,6 +2,8 @@ package com.nanolaba.filestorage.plain;
 
 import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.logging.LogEntry;
+import com.nanolaba.logging.MemoryLogger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,6 +14,7 @@ import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
 import static com.nanolaba.filestorage.TestStreams.bytes;
@@ -21,6 +24,7 @@ import static com.nanolaba.filestorage.plain.PackRoots.damage;
 import static com.nanolaba.filestorage.plain.PackRoots.opened;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -108,28 +112,109 @@ class ReadOnlyPackStorageRollbackTest {
     }
 
     @Test
-    void theReaderWaitsForTheWholeEntryEvenWhenTheNextOneIsGood() throws Exception {
+    void theReaderWaitsForTheWholeEntry() throws Exception {
         try (PackStorage writer = opened(root)) {
             writer.save(1L, bytes("old"));
             ReadOnlyPackStorage reader = PackRoots.reader(root);
             Path file = root.resolve("000001.pack");
             int offset = (int) Files.size(file);
             writer.save(1L, bytes("new"));
-            writer.save(2L, bytes("two"));
             byte[] whole = Files.readAllBytes(file);
 
-            for (int length : new int[]{offset + 1, offset + PackEntry.HEADER_SIZE + 1}) {
-                Files.write(file, Arrays.copyOf(whole, length));
-                assertEquals(Map.of(1L, "old"), contents(reader));
+            try (MemoryLogger log = MemoryLogger.capture()) {
+                for (int length : new int[]{offset + 1, offset + PackEntry.HEADER_SIZE + 1}) {
+                    Files.write(file, Arrays.copyOf(whole, length));
+                    assertEquals(Map.of(1L, "old"), contents(reader));
+                }
+                Files.write(file, whole);
+                for (int position : new int[]{offset, offset + PackEntry.HEADER_SIZE}) {
+                    damage(file, position);
+                    assertEquals(Map.of(1L, "old"), contents(reader));
+                    assertEquals(Map.of(1L, "old"), contents(PackRoots.reader(root)));
+                    damage(file, position);
+                }
+                assertEquals(Map.of(1L, "new"), contents(reader));
+                assertEquals(List.of(), warnings(log));
             }
-            Files.write(file, whole);
-            for (int position : new int[]{offset, offset + PackEntry.HEADER_SIZE}) {
-                damage(file, position);
-                assertEquals(Map.of(1L, "old"), contents(reader));
-                assertEquals(Map.of(1L, "old"), contents(PackRoots.reader(root)));
-                damage(file, position);
+        }
+    }
+
+    private static List<String> warnings(MemoryLogger log) {
+        return log.getEntries().stream().filter(entry -> entry.getLevel() == LogEntry.LogEntryLevel.WARN)
+                .map(LogEntry::getFormattedMessage).toList();
+    }
+
+    /**
+     * Entries are written one after another, so one that is not whole though the next one is will never be.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, PackEntry.HEADER_SIZE})
+    void aDamagedEntryDoesNotHideTheNextOnes(int position) throws Exception {
+        try (PackStorage writer = opened(root)) {
+            writer.save(1L, bytes("old"));
+            ReadOnlyPackStorage reader = PackRoots.reader(root);
+            writer.save(1L, bytes("new"));
+            writer.save(2L, bytes("two"));
+            Path file = root.resolve("000001.pack");
+            damage(file, 24 + 48 + position);
+            String warning = "The segment " + file + " is damaged from byte 72 to 120: a file saved there is lost, or an "
+                    + "older version of it is back";
+
+            try (MemoryLogger log = MemoryLogger.capture()) {
+                assertEquals(Map.of(1L, "old", 2L, "two"), contents(reader));
+                writer.save(3L, bytes("three"));
+                assertEquals(Map.of(1L, "old", 2L, "two", 3L, "three"), contents(reader));
+                assertEquals(List.of(warning), warnings(log), "once");
+                assertEquals(Map.of(1L, "old", 2L, "two", 3L, "three"), contents(PackRoots.reader(root)));
+                assertEquals(List.of(warning, warning), warnings(log));
             }
-            assertEquals(Map.of(1L, "new", 2L, "two"), contents(reader));
+        }
+    }
+
+    @Test
+    void theCommitOfADamagedFileIsPassedToo() throws Exception {
+        try (PackStorage writer = opened(root)) {
+            writer.save(1L, bytes("old"));
+            writer.stage(1L, bytes("new")).commit();
+            damage(root.resolve("000001.pack"), 24 + 48 + PackEntry.HEADER_SIZE);
+            ReadOnlyPackStorage reader = PackRoots.reader(root);
+            assertEquals(Map.of(1L, "old"), contents(reader));
+
+            writer.save(2L, bytes("two"));
+            assertEquals(Map.of(1L, "old", 2L, "two"), contents(reader));
+        }
+    }
+
+    /**
+     * The reader can't see any more that the last entry it read was withdrawn: the whole segment is gone.
+     */
+    @Test
+    void theOldVersionComesBackThoughTheSegmentOfTheWithdrawnOneIsGone() throws Exception {
+        FailingDisk disk = new FailingDisk();
+        ReadOnlyPackStorage reader;
+        int twoFiles = 24 + 2 * 48;
+        try (PackStorage writer = PackRoots.storage(root)) {
+            writer.disk = disk;
+            writer.setSyncOnSave(true);
+            writer.setSegmentSize(twoFiles);
+            writer.init();
+            writer.save(1L, bytes("old"));
+            writer.save(2L, bytes("two"));
+            writer.save(3L, bytes("three"));
+            reader = PackRoots.reader(root);
+            disk.reader = reader;
+            assertThrows(StorageException.class, () -> writer.save(1L, bytes("new")));
+            assertEquals(Map.of(1L, "new", 2L, "two", 3L, "three"), disk.seen);
+        }
+        // After a failure of the disk nothing is compacted until the storage is opened again.
+        try (PackStorage writer = opened(root, twoFiles)) {
+            writer.delete(3L);
+            writer.save(4L, bytes("four"));
+            writer.save(5L, bytes("five"));
+            writer.rebuild();
+            assertFalse(Files.exists(root.resolve("000002.pack")));
+
+            assertEquals(Map.of(1L, "old", 2L, "two", 4L, "four", 5L, "five"), contents(reader));
         }
     }
 

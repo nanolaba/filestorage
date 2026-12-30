@@ -69,12 +69,6 @@ public class FileStorage implements IStorage, AutoCloseable {
     private static final boolean WINDOWS = File.separatorChar == '\\';
 
     /**
-     * How many times, 10 ms apart, a file is looked for that Windows refuses: a replace by another process takes a few
-     * milliseconds, and a file that stays refused must not hold the reader up for long.
-     */
-    private static final int LOOKS = 20;
-
-    /**
      * Whether the storage runs on Windows, where {@link #forceDirectory} does nothing and {@link #look} looks twice; a
      * field, so that the tests take both ways on every system.
      */
@@ -917,7 +911,7 @@ public class FileStorage implements IStorage, AutoCloseable {
             if (!windows) {
                 throw e;
             }
-            return RefusedAccess.retry(LOOKS, 10, () -> locks.withLock(id, () -> look.at(file)));
+            return RefusedAccess.look(() -> locks.withLock(id, () -> look.at(file)));
         }
     }
 

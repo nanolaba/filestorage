@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.DirectoryIteratorException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Arrays;
@@ -142,15 +143,28 @@ public class ReadOnlyPackStorage implements IStorage, AutoCloseable {
             }
         }
 
-        <T> T look(Long id, Look<PackContents, T> packed, Look<IStorage, T> other) throws StorageException {
-            PackContents contents = refresh(id);
-            T found;
-            try {
-                found = packed.look(contents);
-            } catch (StorageException e) {
-                // The writer may have withdrawn the entry or deleted the segment since the check of the log.
-                found = packed.look(refresh(id));
+        /**
+         * The writer may have withdrawn the entry since the check of the log, or deleted the segment, which can happen
+         * as often as it compacts. So a failure counts only if it comes again.
+         */
+        private <T> T lookInLog(Long id, Look<PackContents, T> packed) throws StorageException {
+            String before = null;
+            while (true) {
+                PackContents contents = refresh(id);
+                try {
+                    return packed.look(contents);
+                } catch (StorageException e) {
+                    String missing = e.getCause() instanceof NoSuchFileException gone ? gone.getFile() : "";
+                    if (missing.equals(before)) {
+                        throw e;
+                    }
+                    before = missing;
+                }
             }
+        }
+
+        <T> T look(Long id, Look<PackContents, T> packed, Look<IStorage, T> other) throws StorageException {
+            T found = lookInLog(id, packed);
             if (found != null || large == null) {
                 return found;
             }
