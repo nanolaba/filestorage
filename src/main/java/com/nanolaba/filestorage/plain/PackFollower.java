@@ -3,8 +3,10 @@ package com.nanolaba.filestorage.plain;
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
@@ -33,7 +35,7 @@ final class PackFollower {
      * the end of the log before, so we read on to the end and list again until nothing is missing.
      */
     synchronized PackContents refresh() throws IOException {
-        Set<Path> before = null;
+        Set<String> missing = new HashSet<>();
         while (true) {
             Set<Path> files = Set.copyOf(RefusedAccess.look(() -> disk.list(root)));
             View next = view;
@@ -47,11 +49,10 @@ final class PackFollower {
             if (next.missing == null) {
                 return next.contents;
             }
-            if (files.equals(before)) {
+            if (!missing.add(next.missing.getFile())) {
                 // Listed again although it was not there: this is no compaction.
                 throw next.missing;
             }
-            before = files;
         }
     }
 
@@ -60,6 +61,8 @@ final class PackFollower {
         private final PackContents contents;
         /** The segments that have been read. */
         private final Set<Path> files = new HashSet<>();
+        /** A missing or short list may later account for an entry skipped during a rollover. */
+        private final Map<Path, PackSegment.Tail> gaps = new HashMap<>();
         private PackSegment last;
         private PackSegment.Tail tail;
         /** Why a listed segment could not be read, or {@code null} if all of them were. */
@@ -75,6 +78,11 @@ final class PackFollower {
          */
         boolean follow(Set<Path> listed) throws IOException {
             missing = null;
+            for (PackSegment.Tail gap : gaps.values()) {
+                if (Boolean.TRUE.equals(find(gap::listGrew))) {
+                    return false;
+                }
+            }
             SortedMap<Integer, PackSegment> added = new TreeMap<>();
             for (Path file : listed) {
                 if (!files.contains(file)) {
@@ -91,14 +99,14 @@ final class PackFollower {
                 if (entries == null || !added.headMap(last.number()).isEmpty()) {
                     return false;
                 }
-                contents.apply(last, entries);
+                apply(last, tail, entries);
             }
             for (PackSegment segment : added.values()) {
                 PackSegment.Tail start = segment.new Tail();
                 List<PackEntry> entries = find(() -> start.next(false));
                 if (entries != null) {
                     contents.segments.put(segment.number(), segment);
-                    contents.apply(segment, entries);
+                    apply(segment, start, entries);
                     files.add(segment.file());
                     last = segment;
                     tail = start;
@@ -106,9 +114,19 @@ final class PackFollower {
             }
             if (missing == null && files.size() != listed.size()) {
                 files.retainAll(listed);
+                gaps.keySet().retainAll(files);
                 contents.retain(files);
             }
             return true;
+        }
+
+        private void apply(PackSegment segment, PackSegment.Tail cursor, List<PackEntry> entries) throws IOException {
+            contents.apply(segment, entries);
+            if (cursor.needsList()) {
+                gaps.put(segment.file(), cursor);
+            } else {
+                gaps.remove(segment.file());
+            }
         }
 
         /**

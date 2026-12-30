@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -133,8 +134,64 @@ class ReadOnlyPackStorageRaceTest {
         assertEquals("four", text(reader.readAsStream(4L)));
     }
 
+    @ParameterizedTest
+    @CsvSource({"false, false", "true, false", "false, true", "true, true"})
+    void aNewListAlsoKnowsADamagedEntryInTheMiddle(boolean delete, boolean readDuringRollover) throws Exception {
+        writer.save(1L, bytes("old"));
+        reader.init();
+        long offset = Files.size(first);
+        if (delete) {
+            writer.delete(1L);
+        } else {
+            writer.save(1L, bytes("new"));
+        }
+        writer.save(2L, bytes("the second"));
+        PackRoots.damage(first, delete ? offset : offset + PackEntry.HEADER_SIZE);
+        assertEquals("the second", text(reader.readAsStream(2L)));
+        assertEquals("old", text(reader.readAsStream(1L)));
+
+        if (readDuringRollover) {
+            readBeforeTheListIsWritten();
+        }
+        writer.save(3L, bytes("three"));
+        assertTrue(Files.exists(root.resolve("000001.idx")));
+        assertEquals("three", text(reader.readAsStream(3L)));
+        if (delete) {
+            assertFalse(reader.isExists(1L));
+        } else {
+            assertThrows(StorageFileDamagedException.class, () -> reader.readAsStream(1L));
+        }
+    }
+
+    private void readBeforeTheListIsWritten() {
+        // The next segment is visible before the writer has written the list of the first one.
+        writer.disk.directorySync = new DirectorySync() {
+            @Override
+            void force(Path directory) {
+                assertFalse(Files.exists(root.resolve("000001.idx")));
+                assertDoesNotThrow(() -> reader.isExists(1L));
+            }
+        };
+    }
+
     @Test
-    void aDamagedEntryAtTheEndOfAFullSegmentIsKnownFromItsList() throws Exception {
+    void theListWrittenOnCloseAlsoAccountsForASkippedDelete() throws Exception {
+        writer.save(1L, bytes("one"));
+        reader.init();
+        long offset = Files.size(first);
+        writer.delete(1L);
+        writer.save(2L, bytes("two"));
+        PackRoots.damage(first, offset);
+        assertTrue(reader.isExists(2L));
+        assertTrue(reader.isExists(1L));
+
+        writer.close();
+        assertFalse(reader.isExists(1L));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aDamagedEntryAtTheEndOfAFullSegmentIsKnownFromItsList(boolean readDuringRollover) throws Exception {
         writer.save(1L, bytes("one"));
         writer.save(2L, bytes("two"));
         reader.init();
@@ -143,6 +200,9 @@ class ReadOnlyPackStorageRaceTest {
         PackRoots.damage(first, offset);
         assertFalse(reader.isExists(3L));
 
+        if (readDuringRollover) {
+            readBeforeTheListIsWritten();
+        }
         writer.save(4L, bytes("four"));
         assertEquals("four", text(reader.readAsStream(4L)));
         assertTrue(reader.isExists(3L));
@@ -371,6 +431,29 @@ class ReadOnlyPackStorageRaceTest {
         reader.init();
 
         assertEquals("v3", text(reader.readAsStream(1L)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void theSameMissingSegmentIsAnErrorEvenIfTheDirectoryGrows(int stale) throws Exception {
+        // A directory cache lists one of the removed segments on each call.
+        for (int i = 0; i <= stale; i++) {
+            saveVersions("one", "two", "three");
+        }
+        writer.rebuild();
+        reader.disk = new PackDisk() {
+            @Override
+            List<Path> list(Path root) throws IOException {
+                assertTrue(listings <= stale, "the reader must give up");
+                assertDoesNotThrow(() -> saveVersions("four", "five", "six"));
+                List<Path> files = super.list(root);
+                files.add(root.resolve("00000" + (1 + listings++ % stale) + ".pack"));
+                return files;
+            }
+        };
+        StorageException failure = assertThrows(StorageException.class, reader::init);
+        assertEquals(NoSuchFileException.class, failure.getCause().getClass());
+        assertEquals(stale + 1, listings);
     }
 
     /**

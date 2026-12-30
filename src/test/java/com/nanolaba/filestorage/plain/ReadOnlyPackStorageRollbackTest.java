@@ -9,10 +9,13 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -108,6 +111,35 @@ class ReadOnlyPackStorageRollbackTest {
             assertEquals(Map.of(1L, "old", 2L, "two", 3L, replacement), contents(reader));
             writer.delete(2L);
             assertEquals(Map.of(1L, "old", 3L, replacement), contents(reader));
+        }
+    }
+
+    /**
+     * A failed append is replaced by two entries of the same total size. The reader has buffered the old header
+     * but gets the rest of the bytes after the replacement.
+     */
+    @Test
+    void aWithdrawnHeaderDoesNotHideTheFirstReplacement() throws Exception {
+        try (PackStorage writer = opened(root)) {
+            writer.save(1L, bytes("old"));
+            Path file = root.resolve("000001.pack");
+            int start = (int) Files.size(file);
+            writer.save(1L, bytes("new"));
+            writer.save(2L, bytes("two"));
+            PackSegment segment = PackSegment.open(file);
+            byte[] mixed = Files.readAllBytes(file);
+            byte[] content = Arrays.copyOfRange(mixed, start + PackEntry.HEADER_SIZE, mixed.length);
+            content[0] ^= 1;
+            byte[] withdrawn = PackEntry.content(PackEntry.Kind.FILE, 3L, start, content).encode(segment.salt());
+            System.arraycopy(withdrawn, 0, mixed, start, PackEntry.HEADER_SIZE);
+
+            List<PackEntry> entries = new ArrayList<>();
+            try (FileChannel channel = FileChannel.open(file); MemoryLogger log = MemoryLogger.capture()) {
+                segment.new Tail().read(channel, new ByteArrayInputStream(mixed, start, mixed.length - start),
+                        start, mixed.length, entries);
+                assertEquals(List.of(1L, 2L), entries.stream().map(PackEntry::id).toList());
+                assertEquals(List.of(), warnings(log));
+            }
         }
     }
 
