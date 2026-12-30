@@ -46,9 +46,9 @@ import java.util.UUID;
  * The space of deleted and replaced files is given back by {@link #rebuild()}, which the application calls when it likes,
  * say every night; nothing calls it by itself.
  * <p>
- * <b>One instance in one process uses a root</b>, for reading too: {@link #init()} locks it, and {@link #close()} lets it
- * go. A process that dies loses nothing that was saved; the next one reads the last segment again. {@link PackExport}
- * takes files out of a copy of the root, such as a backup.
+ * <b>Only one {@code PackStorage} can open a root.</b> {@link #init()} locks it and {@link #close()} lets it go.
+ * Other processes can read it with a {@link ReadOnlyPackStorage}. A process that dies loses nothing that was saved.
+ * The next one reads the last segment again. {@link PackExport} takes files out of a copy of the root, such as a backup.
  * <p>
  * Configure it with the setters and call {@link #init()} before use; before that and after {@link #close()} the other
  * methods throw {@link IllegalStateException}.
@@ -247,7 +247,7 @@ public class PackStorage implements IStorage, AutoCloseable {
         Path root = StorageRoot.open(rootDirectory, createRootDirectory);
         try {
             Properties kept = StorageRoot.format(root);
-            check(root, kept);
+            check(root, kept, largeStorage);
             RootLock lock = RootLock.take(root, disk);
             if (lock == null) {
                 throw new StorageException("The storage in " + root + " is open already, in this process or another: a "
@@ -266,7 +266,7 @@ public class PackStorage implements IStorage, AutoCloseable {
         }
     }
 
-    private void check(Path root, Properties kept) throws StorageException {
+    static void check(Path root, Properties kept, IStorage largeStorage) throws StorageException {
         if (kept == null) {
             return;
         }

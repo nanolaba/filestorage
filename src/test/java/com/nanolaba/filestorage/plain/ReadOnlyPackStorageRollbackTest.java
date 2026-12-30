@@ -1,0 +1,153 @@
+package com.nanolaba.filestorage.plain;
+
+import com.nanolaba.filestorage.StagedSave;
+import com.nanolaba.filestorage.StorageException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Map;
+
+import static com.nanolaba.filestorage.TestStreams.bytes;
+import static com.nanolaba.filestorage.TestStreams.text;
+import static com.nanolaba.filestorage.plain.PackRoots.contents;
+import static com.nanolaba.filestorage.plain.PackRoots.damage;
+import static com.nanolaba.filestorage.plain.PackRoots.opened;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/**
+ * What a reader sees while the last entry is being written or when the writer takes it back.
+ */
+class ReadOnlyPackStorageRollbackTest {
+
+    @TempDir
+    Path root;
+
+    private static final class FailingDisk extends PackDisk {
+
+        final IOException failure = new IOException("can't force");
+        ReadOnlyPackStorage reader;
+        Map<Long, String> seen;
+        long length;
+
+        @Override
+        void force(RandomAccessFile file) throws IOException {
+            if (reader != null) {
+                length = file.length();
+                seen = assertDoesNotThrow(() -> contents(reader));
+                reader = null;
+                throw failure;
+            }
+        }
+    }
+
+    /**
+     * File 1 is in the first segment. Its replacement or delete is whole in the second one before the force fails.
+     */
+    private ReadOnlyPackStorage failedChange(PackStorage writer, FailingDisk disk, boolean delete) throws Exception {
+        writer.disk = disk;
+        writer.setSyncOnSave(true);
+        writer.setSegmentSize(24 + 56 + 48);
+        writer.init();
+        writer.save(1L, bytes("first version"));
+        writer.save(1L, bytes("old"));
+        writer.save(2L, bytes("two"));
+        Path second = root.resolve("000002.pack");
+        long before = Files.size(second);
+        ReadOnlyPackStorage reader = PackRoots.reader(root);
+        disk.reader = reader;
+        if (delete) {
+            assertSame(disk.failure, assertThrows(StorageException.class, () -> writer.delete(1L)).getCause());
+            assertEquals(Map.of(2L, "two"), disk.seen);
+        } else {
+            assertSame(disk.failure, assertThrows(StorageException.class,
+                    () -> writer.save(1L, bytes("changed"))).getCause());
+            assertEquals(Map.of(1L, "changed", 2L, "two"), disk.seen);
+        }
+        assertEquals(before, Files.size(second));
+        return reader;
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aShorterSegmentBringsTheOldVersionBack(boolean delete) throws Exception {
+        try (PackStorage writer = PackRoots.storage(root)) {
+            ReadOnlyPackStorage reader = failedChange(writer, new FailingDisk(), delete);
+
+            assertEquals(3L, reader.size(1L));
+            assertEquals(Map.of(1L, "old", 2L, "two"), contents(reader));
+            writer.save(3L, bytes("three"));
+            assertEquals("three", text(reader.readAsStream(3L)));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anotherEntryOfTheSameSizeTakesThePlaceOfTheFailedOne(boolean delete) throws Exception {
+        try (PackStorage writer = PackRoots.storage(root)) {
+            FailingDisk disk = new FailingDisk();
+            ReadOnlyPackStorage reader = failedChange(writer, disk, delete);
+            String replacement = delete ? "" : "changed";
+            writer.save(3L, bytes(replacement));
+            assertEquals(disk.length, Files.size(root.resolve("000002.pack")));
+
+            assertEquals(3L, reader.getStorageInfo().getFileCount());
+            assertEquals(Map.of(1L, "old", 2L, "two", 3L, replacement), contents(reader));
+            writer.delete(2L);
+            assertEquals(Map.of(1L, "old", 3L, replacement), contents(reader));
+        }
+    }
+
+    @Test
+    void theReaderWaitsForTheWholeEntryEvenWhenTheNextOneIsGood() throws Exception {
+        try (PackStorage writer = opened(root)) {
+            writer.save(1L, bytes("old"));
+            ReadOnlyPackStorage reader = PackRoots.reader(root);
+            Path file = root.resolve("000001.pack");
+            int offset = (int) Files.size(file);
+            writer.save(1L, bytes("new"));
+            writer.save(2L, bytes("two"));
+            byte[] whole = Files.readAllBytes(file);
+
+            for (int length : new int[]{offset + 1, offset + PackEntry.HEADER_SIZE + 1}) {
+                Files.write(file, Arrays.copyOf(whole, length));
+                assertEquals(Map.of(1L, "old"), contents(reader));
+            }
+            Files.write(file, whole);
+            for (int position : new int[]{offset, offset + PackEntry.HEADER_SIZE}) {
+                damage(file, position);
+                assertEquals(Map.of(1L, "old"), contents(reader));
+                assertEquals(Map.of(1L, "old"), contents(PackRoots.reader(root)));
+                damage(file, position);
+            }
+            assertEquals(Map.of(1L, "new", 2L, "two"), contents(reader));
+        }
+    }
+
+    @Test
+    void aCommitCanReferToAnEntryTheReaderAlreadyPassed() throws Exception {
+        try (PackStorage writer = opened(root)) {
+            writer.stage(1L, bytes("old")).commit();
+        }
+        // The list ends at the staged file, before its commit.
+        try (RandomAccessFile list = new RandomAccessFile(root.resolve("000001.idx").toFile(), "rw")) {
+            list.setLength(PackEntry.HEADER_SIZE);
+        }
+        try (PackStorage writer = opened(root)) {
+            ReadOnlyPackStorage reader = PackRoots.reader(root);
+            StagedSave staged = writer.stage(1L, bytes("new"));
+            assertEquals("old", text(reader.readAsStream(1L)));
+            staged.commit();
+            assertEquals("new", text(reader.readAsStream(1L)));
+        }
+    }
+}

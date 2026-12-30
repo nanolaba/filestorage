@@ -39,6 +39,13 @@ final class PackRoots {
         return storage;
     }
 
+    static ReadOnlyPackStorage reader(Path root) throws StorageException {
+        ReadOnlyPackStorage reader = new ReadOnlyPackStorage();
+        reader.setRootDirectory(root.toString());
+        reader.init();
+        return reader;
+    }
+
     /**
      * A storage whose segments are full after this many bytes.
      */

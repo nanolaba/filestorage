@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ConcurrentSkipListMap;
 
 /**
@@ -18,6 +19,8 @@ import java.util.concurrent.ConcurrentSkipListMap;
 final class PackContents {
 
     private final PackDisk disk;
+    /** A file at the very end of a live log can still be replaced by an uncommitted staged file. */
+    private volatile PackLocation lastFile;
     final PackIndex index = new PackIndex();
     final ConcurrentSkipListMap<Integer, PackSegment> segments = new ConcurrentSkipListMap<>();
 
@@ -25,10 +28,15 @@ final class PackContents {
      * Finds the segments in a root; {@link #load} them in their order then.
      */
     PackContents(Path root, PackDisk disk) throws IOException {
-        this.disk = disk;
-        for (PackSegment segment : PackSegment.all(root)) {
+        this(disk);
+        for (Path file : PackSegment.files(root)) {
+            PackSegment segment = PackSegment.open(file);
             segments.put(segment.number(), segment);
         }
+    }
+
+    PackContents(PackDisk disk) {
+        this.disk = disk;
     }
 
     /**
@@ -36,9 +44,17 @@ final class PackContents {
      */
     PackSegment.Entries load(PackSegment segment) throws IOException {
         PackSegment.Entries entries = segment.entries();
-        for (PackEntry entry : entries.all()) {
+        apply(segment, entries.all());
+        return entries;
+    }
+
+    void apply(PackSegment segment, List<PackEntry> entries) throws IOException {
+        for (PackEntry entry : entries) {
             switch (entry.kind()) {
-                case FILE -> index.put(entry.id(), entry.location(segment.number()));
+                case FILE -> {
+                    lastFile = entry.location(segment.number());
+                    index.put(entry.id(), lastFile);
+                }
                 case DELETE -> index.remove(entry.id());
                 case COMMIT -> commit(segment, entry);
                 default -> {
@@ -46,7 +62,6 @@ final class PackContents {
                 }
             }
         }
-        return entries;
     }
 
     /**
@@ -90,6 +105,7 @@ final class PackContents {
         if (segment == null) {
             throw new NoSuchFileException("segment " + place.segment());
         }
+        boolean last = place.equals(lastFile);
         // What is beyond the end of the file stays zero, which the checksums find.
         byte[] bytes = new byte[PackEntry.HEADER_SIZE + place.length()];
         try (FileChannel file = disk.open(segment.file())) {
@@ -97,7 +113,8 @@ final class PackContents {
         }
         PackEntry entry = PackEntry.decode(bytes, place.offset(), segment.salt());
         byte[] content = Arrays.copyOfRange(bytes, PackEntry.HEADER_SIZE, bytes.length);
-        if (entry == null || entry.id() != id || !entry.isContent(content)) {
+        if (entry == null || entry.id() != id || !entry.isContent(content)
+                || last && entry.kind() != PackEntry.Kind.FILE) {
             throw new StorageFileDamagedException(id);
         }
         return content;
