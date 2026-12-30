@@ -135,18 +135,32 @@ record PackSegment(int number, Path file, long salt) {
         private int offset = HEADER_SIZE;
         /** Listed entries have already been forced to disk. Only an unlisted append can be withdrawn. */
         private PackEntry last;
+        /** The writer's list may still know what was skipped, once the segment is full. */
+        private boolean skipped;
+        private boolean shortEnd;
+        private int known;
+
+        /** The writer can finish the list after it has made the next segment visible. */
+        boolean listGrew() throws IOException {
+            return listed().size() > known;
+        }
+
+        boolean needsList() {
+            return skipped || shortEnd;
+        }
 
         /**
          * Reads the entries that are whole. The one at the end may still be written, so the next call begins with it.
          *
          * @param sealed whether nothing is added any more
          * @return {@code null} if the index must be made anew: the last entry was withdrawn, and the older version can be
-         * in another segment, or a sealed segment ends with a damaged entry, which its list may know
+         * in another segment, or the list of a sealed segment may know a damaged entry
          */
         List<PackEntry> next(boolean sealed) throws IOException {
             List<PackEntry> entries = new ArrayList<>();
             if (offset == HEADER_SIZE) {
                 entries.addAll(listed());
+                known = entries.size();
                 entries.forEach(this::remember);
             }
             int listed = entries.size();
@@ -163,7 +177,7 @@ record PackSegment(int number, Path file, long salt) {
                     }
                 }
                 if (end != limit) {
-                    read(channel.position(end), end, limit, entries);
+                    read(channel, input(channel, end), end, limit, entries);
                 }
                 if (entries.size() > listed) {
                     last = entries.get(entries.size() - 1);
@@ -171,7 +185,8 @@ record PackSegment(int number, Path file, long salt) {
                 }
                 // Not before everything is read: a call that failed is repeated.
                 offset = end;
-                return sealed && end != limit ? null : entries;
+                shortEnd = end != limit;
+                return sealed && needsList() ? null : entries;
             }
         }
 
@@ -179,10 +194,10 @@ record PackSegment(int number, Path file, long salt) {
          * Entries are written one after another, so one that is damaged though a whole one follows below the limit is not
          * being written any more, and is passed over.
          */
-        private void read(FileChannel channel, int from, long limit, List<PackEntry> entries) throws IOException {
-            InputStream in = new BufferedInputStream(Channels.newInputStream(channel));
+        void read(FileChannel channel, InputStream in, int from, long limit, List<PackEntry> entries) throws IOException {
             int position = from;
             int damagedFrom = from;
+            boolean retried = false;
             while (true) {
                 in.mark(Integer.MAX_VALUE);
                 PackEntry entry = PackEntry.decode(in.readNBytes(PackEntry.HEADER_SIZE), position, salt);
@@ -191,9 +206,19 @@ record PackSegment(int number, Path file, long salt) {
                 }
                 if (entry != null && isWhole(entry, in, staged)) {
                     if (damagedFrom < position) {
+                        // A buffered header can belong to a withdrawn append and the rest to its replacements.
+                        // Now that a whole entry follows, read the gap once more from the disk.
+                        if (!retried) {
+                            in = input(channel, damagedFrom);
+                            position = damagedFrom;
+                            retried = true;
+                            continue;
+                        }
+                        skipped = true;
                         LOG.warn("The segment {} is damaged from byte {} to {}: a file saved there is lost, or an older "
                                 + "version of it is back", file, damagedFrom, position);
                     }
+                    retried = false;
                     entries.add(entry);
                     remember(entry);
                     position = entry.end();
@@ -206,6 +231,10 @@ record PackSegment(int number, Path file, long salt) {
                     position += 8;
                 }
             }
+        }
+
+        private InputStream input(FileChannel channel, int position) throws IOException {
+            return new BufferedInputStream(Channels.newInputStream(channel.position(position)));
         }
 
         private void remember(PackEntry entry) {
