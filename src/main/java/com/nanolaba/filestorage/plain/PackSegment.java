@@ -138,11 +138,15 @@ record PackSegment(int number, Path file, long salt) {
         /** The writer's list may still know what was skipped, once the segment is full. */
         private boolean skipped;
         private boolean shortEnd;
-        private int known;
+        /** The length of the list when it was read, in bytes. */
+        private long known;
 
-        /** The writer can finish the list after it has made the next segment visible. */
+        /**
+         * The writer can finish the list after it has made the next segment visible. Asked before every read, so the list
+         * itself, which can have megabytes, is not read for that.
+         */
         boolean listGrew() throws IOException {
-            return listed().size() > known;
+            return listLength() > known;
         }
 
         boolean needsList() {
@@ -159,8 +163,9 @@ record PackSegment(int number, Path file, long salt) {
         List<PackEntry> next(boolean sealed) throws IOException {
             List<PackEntry> entries = new ArrayList<>();
             if (offset == HEADER_SIZE) {
+                // Before the list is read: if it grows in between, it is read once more.
+                known = listLength();
                 entries.addAll(listed());
-                known = entries.size();
                 entries.forEach(this::remember);
             }
             int listed = entries.size();
@@ -252,6 +257,14 @@ record PackSegment(int number, Path file, long salt) {
         }
         return entry.kind() != PackEntry.Kind.COMMIT || entry.targetSegment() != number
                 || staged.contains(entry.targetOffset());
+    }
+
+    private long listLength() throws IOException {
+        try {
+            return Files.size(list());
+        } catch (NoSuchFileException e) {
+            return 0;
+        }
     }
 
     /**
