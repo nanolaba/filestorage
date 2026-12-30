@@ -57,8 +57,9 @@ How it compares with x-file-storage, Apache OpenDAL, Spring Content and others: 
 	- 4.5 [ReadOnlyFileStorage](#readonlyfilestorage)
 	- 4.6 [RecordStorage](#recordstorage)
 	- 4.7 [PackStorage](#packstorage)
-	- 4.8 [DeduplicatingStorage](#deduplicatingstorage)
-	- 4.9 [JdbcStorage](#jdbcstorage)
+	- 4.8 [ReadOnlyPackStorage](#readonlypackstorage)
+	- 4.9 [DeduplicatingStorage](#deduplicatingstorage)
+	- 4.10 [JdbcStorage](#jdbcstorage)
 - 5 [Saving](#saving)
 	- 5.1 [Content the application produces: write](#content-the-application-produces-write)
 	- 5.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
@@ -153,6 +154,7 @@ every group but the last is a directory, the last one the file name, so the file
 | very many small files | [`PackStorage`](#packstorage), *not released yet* |
 | small files in the database, without a shared disk | [`JdbcStorage`](#jdbcstorage), *not released yet* |
 | to read what another application stores | [`ReadOnlyFileStorage`](#readonlyfilestorage) |
+| to read a `PackStorage` while another application writes it | [`ReadOnlyPackStorage`](#readonlypackstorage), *not released yet* |
 | to change the storage while the application works | [`FallbackStorage`](#moving-a-running-application-to-another-storage) |
 
 ## Storages
@@ -397,7 +399,7 @@ try (PackStorage storage = new PackStorage()) {
 | `segmentSize` | `268435456` | The size in bytes at which a segment is full, up to 1 GB. |
 | `syncOnSave` | `true` | Whether a save or a delete returns only once it is on the disk. |
 
-- **One instance in one process has the root open**, for reading too: `init()` locks it and refuses it to anybody else. A `ReadOnlyFileStorage` can't read it. Close the storage in the end; Spring does it by itself. A process that is killed loses nothing that was saved: the next `init()` reads the last segment again.
+- **Only one `PackStorage` can open a root.** `init()` locks it. Other processes can read it with a [`ReadOnlyPackStorage`](#readonlypackstorage). Close the writer when done. Spring does it by itself. If the process is killed, the next `init()` reads the last segment again and recovers the saved files.
 - **Call `rebuild()` regularly**, say every night: a delete or a replace leaves the old content where it is. `rebuild()` copies the files out of every segment that is more than half garbage and deletes the segment, while files are saved and read. It needs free space for the copies, at most half a segment at a time.
 - **Back up the root with any tool, but not while `rebuild()` runs:** a file could move from a segment that is not copied yet into one that is. A full segment never changes, so an incremental backup copies only the new ones. Leave out `storage.lock`, which Windows lets nobody read while the storage is open; the `.idx` files may be missing too.
 - Every file has a checksum, checked at every read: a damaged one throws `StorageFileDamagedException` until it is saved again, and `rebuild()` leaves its segment alone.
@@ -421,6 +423,37 @@ java -cp filestorage.jar:nanolog.jar com.nanolaba.filestorage.plain.PackExport <
 ```
 
 To move between a `FileStorage` and a `PackStorage`, in either direction, use a [`FallbackStorage`](#moving-a-running-application-to-another-storage).
+
+### ReadOnlyPackStorage
+
+*Not released yet. To try it, [build 2.0-SNAPSHOT from source](#building-from-source).*
+
+To read the files of a [`PackStorage`](#packstorage) while another application writes them, open the same root
+with a `ReadOnlyPackStorage`. It takes no lock on the root and writes nothing.
+
+```java
+ReadOnlyFileStorage large = new ReadOnlyFileStorage();
+large.setRootDirectory(dir.resolve("large").toString());
+large.init();
+
+ReadOnlyPackStorage reader = new ReadOnlyPackStorage();
+reader.setRootDirectory(root.toString());
+reader.setLargeStorage(large);
+reader.init();
+long size = reader.size(1L);
+```
+
+If the writer uses a `largeStorage`, give the reader a read-only storage over the same files, as above.
+Otherwise leave out `large` and the call to `setLargeStorage()`. `init()` refuses a missing root.
+
+The reader keeps its own index and follows the log before every read, even when the writer moves files during
+`rebuild()`. On the same machine, a read after a successful `save()` sees the new version. Over NFS or SMB it
+may appear later.
+
+During a save or delete the reader can see a complete entry before the writer forces it to disk. If that fails
+and the writer withdraws the entry, the next read sees the previous version again.
+
+`save()`, `stage()`, `write()`, `delete()` and `rebuild()` throw `UnsupportedOperationException`.
 
 ### DeduplicatingStorage
 
@@ -580,7 +613,7 @@ Where Spring commits the transaction, see [A file in a `@Transactional` method](
 
 - `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon. While one process replaces a file there, another may not find it for a few milliseconds; within one storage that can't happen.
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage`, `JdbcStorage` and an `EncryptedProxyStorage` over one of them implement it.
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `ReadOnlyPackStorage`, `DeduplicatingStorage`, `JdbcStorage` and an `EncryptedProxyStorage` over one of them implement it.
 - `delete(id)` of a missing file does nothing.
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.
 
@@ -886,6 +919,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 **2.0-SNAPSHOT** (in development)
 
 - `PackStorage` keeps many small files in a few large ones, and `PackExport` takes them out of a backup.
+- `ReadOnlyPackStorage` reads a `PackStorage` while another process writes it.
 - `JdbcStorage` keeps small files in a table of a database, where they can follow the transaction of the application by themselves.
 - Fixed: on Windows a `FileStorage` could fail to read a file, or not find it, at the moment a save replaced it; `size()` could then return 0 and `isExists()` `false`.
 

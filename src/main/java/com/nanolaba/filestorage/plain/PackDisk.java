@@ -6,6 +6,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.List;
 
 /**
  * What a {@link PackStorage} asks of the disk where the moment or a failure matters: a class of its own, so that the
@@ -20,6 +21,13 @@ class PackDisk {
      */
     void force(RandomAccessFile file) throws IOException {
         file.getFD().sync();
+    }
+
+    /**
+     * Takes the names before the reader looks at the end of the current segment.
+     */
+    List<Path> list(Path root) throws IOException {
+        return PackSegment.files(root);
     }
 
     /**

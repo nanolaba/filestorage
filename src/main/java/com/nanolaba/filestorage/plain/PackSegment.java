@@ -100,12 +100,12 @@ record PackSegment(int number, Path file, long salt) {
     /**
      * All segments in a root, in no particular order.
      */
-    static List<PackSegment> all(Path root) throws IOException {
-        List<PackSegment> segments = new ArrayList<>();
+    static List<Path> files(Path root) throws IOException {
+        List<Path> segments = new ArrayList<>();
         try (DirectoryStream<Path> files = Files.newDirectoryStream(root,
                 file -> NAME.matcher(file.getFileName().toString()).matches())) {
             for (Path file : files) {
-                segments.add(open(file));
+                segments.add(file);
             }
         }
         return segments;
@@ -150,6 +150,63 @@ record PackSegment(int number, Path file, long salt) {
                     offset += 8;
                 }
             }
+        }
+    }
+
+    /**
+     * The reader of a segment still being written. Only the offsets of staged files can be needed by later commits.
+     */
+    final class Tail {
+
+        private final Set<Integer> staged = new HashSet<>();
+        private int offset = HEADER_SIZE;
+        private PackEntry last;
+
+        /**
+         * Reads up to the first incomplete entry. A failed append can be replaced with one of exactly the same
+         * size. Return null if we need to rebuild the index, since the older version can be in another segment.
+         */
+        List<PackEntry> next(boolean sealed) throws IOException {
+            List<PackEntry> entries = new ArrayList<>();
+            if (offset == HEADER_SIZE) {
+                // Listed entries have already been forced to disk. Only an unlisted append can be withdrawn.
+                for (PackEntry entry : listed()) {
+                    add(entries, entry);
+                }
+            }
+            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+                // Limit this pass before checking the last header. An append withdrawn after the check must
+                // not be passed over on the way to a later one.
+                long limit = channel.size();
+                if (last != null) {
+                    InputStream header = Channels.newInputStream(channel.position(last.offset()));
+                    if (last.end() > limit || !last.equals(PackEntry.decode(header.readNBytes(PackEntry.HEADER_SIZE),
+                            last.offset(), salt))) {
+                        return null;
+                    }
+                }
+                if (offset != limit) {
+                    InputStream in = new BufferedInputStream(Channels.newInputStream(channel.position(offset)));
+                    do {
+                        PackEntry entry = PackEntry.decode(in.readNBytes(PackEntry.HEADER_SIZE), offset, salt);
+                        if (entry == null || entry.end() > limit || !isWhole(entry, in, staged)) {
+                            // Recover a damaged, sealed segment in a new index, never replay it over a live one.
+                            return sealed ? null : entries;
+                        }
+                        add(entries, entry);
+                        last = entry;
+                    } while (offset != limit);
+                }
+            }
+            return entries;
+        }
+
+        private void add(List<PackEntry> entries, PackEntry entry) {
+            entries.add(entry);
+            if (entry.kind() == PackEntry.Kind.STAGED) {
+                staged.add(entry.offset());
+            }
+            offset = entry.end();
         }
     }
 
