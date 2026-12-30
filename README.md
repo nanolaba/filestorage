@@ -32,7 +32,7 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 - **One interface, several storages.** Compressed, encrypted, with equal files stored once, or in memory for tests: code written against `IStorage` does not know which one it has. See [Which storage to use](#which-storage-to-use).
 - **SHA-256 of every save**, computed as the input is read, without a second pass: keep it next to the id to check the file later.
 - **Streams of any size.** Nothing is held in memory: a save copies through one buffer, and a test streams a file over 4 GB on request.
-- **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: 64 MB of random bytes take 12 ms instead of 1.5 s. The size before compression is read from the end of the stored file, so `size()` does not decompress.
+- **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: saving 64 MB of random bytes takes [about 50 ms instead of 1.5 s](https://github.com/nanolaba/filestorage/blob/master/src/test/java/com/nanolaba/filestorage/benchmark/RESULTS.md). The size before compression is read from the end of the stored file, so `size()` does not decompress.
 - **Statistics by day.** Files and bytes added and removed per day, the totals and the free space of the volume, kept in CSV files next to the data; several instances and processes on one root add up, and a daily walk of the tree corrects what a crash lost.
 - **A format you can roll back.** The directory layout and every file the storage writes stay readable by older versions, and a storage refuses a root that was set up with another layout instead of mixing two.
 - **Thread-safe, Java 17+, one small dependency:** [Nanolog](https://github.com/nanolaba/nanolog) for logging, which has no dependencies of its own. Every mutant of [pitest](https://pitest.org/) is killed by the tests, and the build fails if one survives.
@@ -226,7 +226,7 @@ long stored = files.size(7L);                    // the size on disk
 |---|---|---|
 | `originalStorage` | | The storage of the compressed files; required. |
 | `filesizeStorage` | | An optional storage of the uncompressed sizes that are not at the end of the files, as decimal text under the same id: of files of about 4 MB and more saved by versions before 1.1, and of all files over a storage of your own without `readTail()`. Without it `size()` decompresses such a file every time. |
-| `compressionLevel` | `-1` (6) | From 1 (fastest) to 9 (smallest). Level 9 compresses text about 3 times slower than level 6 for files 5% smaller. |
+| `compressionLevel` | `-1` (6) | From 1 (fastest) to 9 (smallest). Level 9 compressed Java sources almost 3 times slower than level 6 for files 1% smaller. |
 | `skipIncompressible` | `true` | Whether a file whose first buffer shrinks by less than 3% is stored at level 0. Still a standard gzip. |
 | `bufferSize` | `65536` | The buffer of the compression, and the sample that decides whether a file is compressible. |
 
@@ -318,8 +318,8 @@ the sizes that are there, and `size()` finds a missing one without keeping it.
 
 A small value for every file, such as its hash, costs a `FileStorage` one more file of a disk block. A
 `RecordStorage` keeps the values as records of a fixed size in a few large files: 100,000 values of a few bytes with
-ids from 1,000,000 up take 3 files and 4 MB on ext4 instead of 110,012 files and directories and 430 MB, and
-listing their ids takes 5–9 ms instead of about half a second.
+ids from 1,000,000 up [take](https://github.com/nanolaba/filestorage/blob/master/src/test/java/com/nanolaba/filestorage/benchmark/RESULTS.md) 3 files and 3 MB on ext4 instead of 110,012 files and directories and 430 MB, and
+listing their ids takes about 10 ms instead of half a second or more.
 
 ```java
 RecordStorage hashes = new RecordStorage();
@@ -359,8 +359,8 @@ try (InputStream in = hashes.readAsStream(1234567L)) {
 A small file costs a `FileStorage` a file of at least one disk block, and often a directory. A `PackStorage` keeps
 files of up to 1 MB one after another in a few large ones, for thumbnails, signatures, letters or JSON; larger files
 go to another storage. The ids may be any, unlike those of a `RecordStorage`. 100,000 files of 2 to 6 KB with ids
-from 1,000,000 up take 7 files and 408 MB on ext4 instead of 110,012 files and directories and 646 MB, and listing
-their ids takes about 50 ms instead of half a second.
+from 1,000,000 up [take](https://github.com/nanolaba/filestorage/blob/master/src/test/java/com/nanolaba/filestorage/benchmark/RESULTS.md) 5 files and 400 MB on ext4 instead of 110,012 files and directories and 625 MB, and listing
+their ids takes less than 30 ms instead of half a second or more.
 
 ```java
 FileStorage large = new FileStorage();

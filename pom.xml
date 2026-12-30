@@ -319,4 +319,35 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+            Measures the numbers of the README, never part of the build:
+                mvn -P benchmark test-compile exec:exec
+            -Dbenchmark.java=<path to bin/java> runs it on another JVM, -Dbenchmark.args="<directory> <files> <seconds>"
+            on another disk. The results are in RESULTS.md beside the class.
+        -->
+        <profile>
+            <id>benchmark</id>
+            <properties>
+                <exec-maven-plugin.version>3.8.0</exec-maven-plugin.version>
+                <benchmark.java>${java.home}/bin/java</benchmark.java>
+                <benchmark.args/>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>${exec-maven-plugin.version}</version>
+                        <configuration>
+                            <executable>${benchmark.java}</executable>
+                            <classpathScope>test</classpathScope>
+                            <commandlineArgs>-classpath %classpath com.nanolaba.filestorage.benchmark.Benchmark ${benchmark.args}</commandlineArgs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

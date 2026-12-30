@@ -106,8 +106,8 @@ public class GzipProxyStorage implements IStorage {
     /**
      * The compression level of the saved files: from {@link Deflater#BEST_SPEED} (1) to
      * {@link Deflater#BEST_COMPRESSION} (9); the default is {@link Deflater#DEFAULT_COMPRESSION}, which is 6. Level 9
-     * compresses text about 3 times slower than level 6 for files 5% smaller. Files saved with any level are read the
-     * same way.
+     * compressed Java sources almost 3 times slower than level 6 for files 1% smaller. Files saved with any level are
+     * read the same way.
      *
      * @param compressionLevel from 1 to 9, {@link Deflater#DEFAULT_COMPRESSION} (-1), or
      *                         {@link Deflater#NO_COMPRESSION} (0) to store the files without compressing them

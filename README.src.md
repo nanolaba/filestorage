@@ -51,8 +51,8 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 - **SHA-256 каждого сохранения** считается по ходу чтения входного потока, без второго прохода: храните его рядом с id, чтобы потом проверить файл.<!--ru-->
 - **Streams of any size.** Nothing is held in memory: a save copies through one buffer, and a test streams a file over 4 GB on request.<!--en-->
 - **Потоки любого размера.** В памяти ничего не накапливается: сохранение копирует через один буфер, а тест по запросу прогоняет файл больше 4 ГБ.<!--ru-->
-- **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: 64 MB of random bytes take 12 ms instead of 1.5 s. The size before compression is read from the end of the stored file, so `size()` does not decompress.<!--en-->
-- **Сжатие, которое не тратит процессор впустую.** Файл, первые 64 КБ которого не сжимаются, например JPEG или ZIP, сохраняется без сжатия: 64 МБ случайных байтов занимают 12 мс вместо 1,5 с. Размер до сжатия читается из конца сохранённого файла, поэтому `size()` ничего не распаковывает.<!--ru-->
+- **Compression that does not waste CPU.** A file whose first 64 KB do not compress, such as a JPEG or a ZIP, is stored without compressing: saving 64 MB of random bytes takes [about 50 ms instead of 1.5 s](${repo}/blob/master/src/test/java/com/nanolaba/filestorage/benchmark/RESULTS.md). The size before compression is read from the end of the stored file, so `size()` does not decompress.<!--en-->
+- **Сжатие, которое не тратит процессор впустую.** Файл, первые 64 КБ которого не сжимаются, например JPEG или ZIP, сохраняется без сжатия: сохранение 64 МБ случайных байтов занимает [около 50 мс вместо 1,5 с](${repo}/blob/master/src/test/java/com/nanolaba/filestorage/benchmark/RESULTS.md). Размер до сжатия читается из конца сохранённого файла, поэтому `size()` ничего не распаковывает.<!--ru-->
 - **Statistics by day.** Files and bytes added and removed per day, the totals and the free space of the volume, kept in CSV files next to the data; several instances and processes on one root add up, and a daily walk of the tree corrects what a crash lost.<!--en-->
 - **Статистика по дням.** Сколько файлов и байтов добавлено и удалено за день, итоги и свободное место на томе — в CSV-файлах рядом с данными; несколько экземпляров и процессов над одним корнем складывают свои изменения, а ежедневный обход дерева исправляет то, что потерял сбой.<!--ru-->
 - **A format you can roll back.** The directory layout and every file the storage writes stay readable by older versions, and a storage refuses a root that was set up with another layout instead of mixing two.<!--en-->
@@ -185,7 +185,7 @@ ${widget:import(path='${examples}/GzipExample.java', region='gzip', wrap='true')
 |---|---|---|
 | `originalStorage` | | ${en:'The storage of the compressed files; required.', ru:'Хранилище сжатых файлов; обязательна.'} |
 | `filesizeStorage` | | ${en:'An optional storage of the uncompressed sizes that are not at the end of the files, as decimal text under the same id: of files of about 4 MB and more saved by versions before 1.1, and of all files over a storage of your own without `readTail()`. Without it `size()` decompresses such a file every time.', ru:'Необязательное хранилище несжатых размеров, которых нет в конце файлов, — десятичным текстом под тем же id: для файлов примерно от 4 МБ, сохранённых версиями до 1.1, и для всех файлов поверх вашего собственного хранилища без `readTail()`. Без него `size()` каждый раз распаковывает такой файл.'} |
-| `compressionLevel` | `-1` (6) | ${en:'From 1 (fastest) to 9 (smallest). Level 9 compresses text about 3 times slower than level 6 for files 5% smaller.', ru:'От 1 (быстрее всего) до 9 (меньше всего). Уровень 9 сжимает текст примерно втрое медленнее уровня 6, а файлы получаются на 5% меньше.'} |
+| `compressionLevel` | `-1` (6) | ${en:'From 1 (fastest) to 9 (smallest). Level 9 compressed Java sources almost 3 times slower than level 6 for files 1% smaller.', ru:'От 1 (быстрее всего) до 9 (меньше всего). Уровень 9 сжимал исходники на Java почти втрое медленнее уровня 6, а файлы получались на 1% меньше.'} |
 | `skipIncompressible` | `true` | ${en:'Whether a file whose first buffer shrinks by less than 3% is stored at level 0. Still a standard gzip.', ru:'Сохранять ли на уровне 0 файл, первый буфер которого сжимается меньше чем на 3%. Это всё равно стандартный gzip.'} |
 | `bufferSize` | `65536` | ${en:'The buffer of the compression, and the sample that decides whether a file is compressible.', ru:'Буфер сжатия и та порция, по которой решается, сжимается ли файл.'} |
 
@@ -265,12 +265,12 @@ the sizes that are there, and `size()` finds a missing one without keeping it.<!
 
 A small value for every file, such as its hash, costs a `FileStorage` one more file of a disk block. A<!--en-->
 `RecordStorage` keeps the values as records of a fixed size in a few large files: 100,000 values of a few bytes with<!--en-->
-ids from 1,000,000 up take 3 files and 4 MB on ext4 instead of 110,012 files and directories and 430 MB, and<!--en-->
-listing their ids takes 5–9 ms instead of about half a second.<!--en-->
+ids from 1,000,000 up [take](${repo}/blob/master/src/test/java/com/nanolaba/filestorage/benchmark/RESULTS.md) 3 files and 3 MB on ext4 instead of 110,012 files and directories and 430 MB, and<!--en-->
+listing their ids takes about 10 ms instead of half a second or more.<!--en-->
 Небольшое значение для каждого файла, например его хеш, в `FileStorage` стоит ещё одного файла в целый блок диска.<!--ru-->
 `RecordStorage` хранит значения записями постоянного размера в нескольких больших файлах: 100 000 значений по<!--ru-->
-несколько байтов с id от 1 000 000 занимают на ext4 3 файла и 4 МБ вместо 110 012 файлов и каталогов и 430 МБ,<!--ru-->
-а перечисление их id — 5–9 мс вместо примерно полусекунды.<!--ru-->
+несколько байтов с id от 1 000 000 [занимают](${repo}/blob/master/src/test/java/com/nanolaba/filestorage/benchmark/RESULTS.md) на ext4 3 файла и 3 МБ вместо 110 012 файлов и каталогов и 430 МБ,<!--ru-->
+а перечисление их id — около 10 мс вместо полусекунды и больше.<!--ru-->
 
 ${widget:import(path='${examples}/RecordsExample.java', region='records', wrap='true')}
 
@@ -303,13 +303,13 @@ ${widget:import(path='${examples}/RecordsExample.java', region='records', wrap='
 A small file costs a `FileStorage` a file of at least one disk block, and often a directory. A `PackStorage` keeps<!--en-->
 files of up to 1 MB one after another in a few large ones, for thumbnails, signatures, letters or JSON; larger files<!--en-->
 go to another storage. The ids may be any, unlike those of a `RecordStorage`. 100,000 files of 2 to 6 KB with ids<!--en-->
-from 1,000,000 up take 7 files and 408 MB on ext4 instead of 110,012 files and directories and 646 MB, and listing<!--en-->
-their ids takes about 50 ms instead of half a second.<!--en-->
+from 1,000,000 up [take](${repo}/blob/master/src/test/java/com/nanolaba/filestorage/benchmark/RESULTS.md) 5 files and 400 MB on ext4 instead of 110,012 files and directories and 625 MB, and listing<!--en-->
+their ids takes less than 30 ms instead of half a second or more.<!--en-->
 Небольшой файл стоит `FileStorage` файла хотя бы в один блок диска, а часто и каталога. `PackStorage` хранит файлы<!--ru-->
 до 1 МБ один за другим в нескольких больших — для миниатюр, подписей, писем или JSON; файлы крупнее уходят в другое<!--ru-->
-хранилище. Id, в отличие от `RecordStorage`, могут быть любыми. 100 000 файлов по 2–6 КБ с id от 1 000 000 занимают<!--ru-->
-на ext4 7 файлов и 408 МБ вместо 110 012 файлов и каталогов и 646 МБ, а перечисление их id — около 50 мс вместо<!--ru-->
-полусекунды.<!--ru-->
+хранилище. Id, в отличие от `RecordStorage`, могут быть любыми. 100 000 файлов по 2–6 КБ с id от 1 000 000 [занимают](${repo}/blob/master/src/test/java/com/nanolaba/filestorage/benchmark/RESULTS.md)<!--ru-->
+на ext4 5 файлов и 400 МБ вместо 110 012 файлов и каталогов и 625 МБ, а перечисление их id — меньше 30 мс вместо<!--ru-->
+полусекунды и больше.<!--ru-->
 
 ${widget:import(path='${examples}/PackExample.java', region='pack', wrap='true')}
 
