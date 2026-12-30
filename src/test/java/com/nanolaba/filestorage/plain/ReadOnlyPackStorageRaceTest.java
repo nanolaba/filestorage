@@ -19,6 +19,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -187,6 +188,26 @@ class ReadOnlyPackStorageRaceTest {
 
         writer.close();
         assertFalse(reader.isExists(1L));
+    }
+
+    /**
+     * Before every read the list is asked about while something is missing in the segment, and it can have megabytes.
+     */
+    @Test
+    void onlyAListThatHasGrownIsReadAgain() throws Exception {
+        writer.save(1L, bytes("one"));
+        writer.save(2L, bytes("two"));
+        writer.close();
+        Path file = root.resolve("000001.idx");
+        byte[] list = Files.readAllBytes(file);
+        PackRoots.damage(file, PackEntry.HEADER_SIZE);
+        PackSegment.Tail tail = PackSegment.open(first).new Tail();
+        tail.next(false);
+
+        Files.write(file, list);
+        assertFalse(tail.listGrew(), "the same length: its entries are not looked at");
+        Files.write(file, Arrays.copyOf(list, list.length + PackEntry.HEADER_SIZE));
+        assertTrue(tail.listGrew());
     }
 
     @ParameterizedTest
