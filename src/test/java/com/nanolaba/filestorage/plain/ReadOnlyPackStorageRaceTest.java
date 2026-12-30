@@ -2,16 +2,21 @@ package com.nanolaba.filestorage.plain;
 
 import com.nanolaba.filestorage.StagedSave;
 import com.nanolaba.filestorage.StorageException;
+import com.nanolaba.filestorage.StorageFileDamagedException;
 import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
@@ -25,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReadOnlyPackStorageRaceTest {
@@ -112,19 +118,35 @@ class ReadOnlyPackStorageRaceTest {
     }
 
     @Test
-    void onlyAPreviousSegmentCanBeReadPastADamagedEntry() throws Exception {
+    void aDamagedEntryIsPassedOnceTheNextOneIsWhole() throws Exception {
         writer.save(1L, bytes("one"));
         reader.init();
         long offset = Files.size(first);
         writer.save(2L, bytes("two"));
+        PackRoots.damage(first, offset);
+        assertFalse(reader.isExists(2L), "it may still be written");
+
+        writer.save(3L, bytes("three"));
+        assertTrue(reader.isExists(3L));
+        assertFalse(reader.isExists(2L));
+        writer.save(4L, bytes("four"));
+        assertEquals("four", text(reader.readAsStream(4L)));
+    }
+
+    @Test
+    void aDamagedEntryAtTheEndOfAFullSegmentIsKnownFromItsList() throws Exception {
+        writer.save(1L, bytes("one"));
+        writer.save(2L, bytes("two"));
+        reader.init();
+        long offset = Files.size(first);
         writer.save(3L, bytes("three"));
         PackRoots.damage(first, offset);
         assertFalse(reader.isExists(3L));
 
         writer.save(4L, bytes("four"));
-        Files.delete(root.resolve("000001.idx"));
-        assertTrue(reader.isExists(3L));
         assertEquals("four", text(reader.readAsStream(4L)));
+        assertTrue(reader.isExists(3L));
+        assertThrows(StorageFileDamagedException.class, () -> reader.readAsStream(3L));
     }
 
     @Test
@@ -181,6 +203,85 @@ class ReadOnlyPackStorageRaceTest {
         assertEquals("third", text(reader.readAsStream(1L)));
     }
 
+    /**
+     * The writer replaces the only segment by a new one after each of the first listings.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void theReaderListsAgainAsOftenAsSegmentsDisappear(boolean opened) throws Exception {
+        saveVersions("v0", "v0", "v0");
+        reader.disk = new PackDisk() {
+            // A reader that is open already has read the first segment.
+            int calls = opened ? -1 : 0;
+
+            @Override
+            List<Path> list(Path root) throws IOException {
+                List<Path> files = super.list(root);
+                if (calls++ >= 0 && calls <= 6) {
+                    assertDoesNotThrow(() -> {
+                        saveVersions("v" + calls, "v" + calls);
+                        writer.rebuild();
+                    });
+                    assertFalse(names(root).contains(files.get(0).getFileName().toString()));
+                }
+                return files;
+            }
+        };
+        reader.init();
+
+        assertEquals("v6", text(reader.readAsStream(1L)));
+    }
+
+    @Test
+    void whatWindowsRefusesForAMomentIsLookedForAgain() throws Exception {
+        writer.save(1L, bytes("one"));
+        writer.save(2L, bytes("two"));
+        reader.disk = new PackDisk() {
+            int lists;
+            int opens;
+
+            @Override
+            List<Path> list(Path root) throws IOException {
+                if (++lists % 2 == 0) {
+                    throw new AccessDeniedException("a segment that is being deleted");
+                }
+                return super.list(root);
+            }
+
+            @Override
+            FileChannel open(Path file) throws IOException {
+                if (++opens < 4) {
+                    throw new AccessDeniedException(file.toString());
+                }
+                return super.open(file);
+            }
+        };
+        reader.init();
+
+        assertEquals("one", text(reader.readAsStream(1L)));
+        assertTrue(reader.isExists(2L));
+    }
+
+    @Test
+    void whatStaysRefusedIsAReadFailure() throws Exception {
+        writer.save(1L, bytes("one"));
+        AccessDeniedException refusal = new AccessDeniedException("no rights");
+        reader.disk = new PackDisk() {
+            int lists;
+
+            @Override
+            List<Path> list(Path root) throws IOException {
+                if (++lists > 1) {
+                    throw refusal;
+                }
+                return super.list(root);
+            }
+        };
+        reader.init();
+
+        assertSame(refusal, assertThrows(StorageException.class, () -> reader.isExists(1L)).getCause());
+    }
+
     @Test
     void aSegmentDisappearsWhileTheIndexIsRebuilt() throws Exception {
         saveVersions("first", "second", "third");
@@ -210,6 +311,27 @@ class ReadOnlyPackStorageRaceTest {
         assertEquals("third", text(reader.readAsStream(1L)));
     }
 
+    /**
+     * The commit is read when its content is gone and the copy is in a segment that was not listed yet.
+     */
+    @Test
+    void aCommittedFileMovesToASegmentThatTheReaderHasNotSeen() throws Exception {
+        writer.save(1L, bytes("old"));
+        writer.save(2L, bytes("two"));
+        StagedSave staged = writer.stage(1L, bytes("third"));
+        writer.save(2L, bytes("new"));
+        reader.init();
+        staged.commit();
+        writer.save(3L, bytes("three"));
+        writer.save(4L, bytes("four"));
+        afterList = writer::rebuild;
+
+        assertEquals(5L, reader.size(1L));
+        assertFalse(Files.exists(first));
+        assertTrue(Files.exists(root.resolve("000003.pack")));
+        assertEquals("third", text(reader.readAsStream(1L)));
+    }
+
     @Test
     void aFileMovesBetweenTheLookupAndTheRead() throws Exception {
         saveVersions("first", "second");
@@ -223,6 +345,56 @@ class ReadOnlyPackStorageRaceTest {
 
         assertEquals("third", text(reader.readAsStream(1L)));
         assertFalse(Files.exists(first));
+    }
+
+    /**
+     * The writer copies the file to a new segment each time the reader is about to open the one it knows.
+     */
+    @Test
+    void aFileMovesAgainAndAgainBetweenTheLookupAndTheRead() throws Exception {
+        saveVersions("v0", "v0", "v0");
+        reader.disk = new PackDisk() {
+            int opens;
+
+            @Override
+            FileChannel open(Path file) throws IOException {
+                if (++opens <= 3) {
+                    assertDoesNotThrow(() -> {
+                        saveVersions("v" + opens, "v" + opens);
+                        writer.rebuild();
+                    });
+                    assertFalse(Files.exists(file));
+                }
+                return super.open(file);
+            }
+        };
+        reader.init();
+
+        assertEquals("v3", text(reader.readAsStream(1L)));
+    }
+
+    /**
+     * A directory on another machine may be listed from a cache.
+     */
+    @Test
+    void aSegmentThatIsGoneButStillListedIsAReadFailure() throws Exception {
+        for (long id = 1; id <= 4; id++) {
+            writer.save(id, bytes("one"));
+        }
+        List<Path> cached = PackSegment.files(root);
+        reader.disk = new PackDisk() {
+            @Override
+            List<Path> list(Path root) {
+                assertTrue(++listings <= 3, "the reader must give up");
+                return cached;
+            }
+        };
+        reader.init();
+        Files.delete(first);
+
+        StorageException failure = assertThrows(StorageException.class, () -> reader.readAsStream(1L));
+        assertEquals(NoSuchFileException.class, failure.getCause().getClass());
+        assertEquals(1L, failure.getFileId());
     }
 
     private int saveAboutToFail() throws Exception {

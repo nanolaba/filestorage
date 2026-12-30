@@ -13,6 +13,7 @@ import static com.nanolaba.filestorage.TestStreams.text;
 import static com.nanolaba.filestorage.plain.PackRoots.opened;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 class ReadOnlyPackStorageCompactionTest {
 
@@ -31,6 +32,29 @@ class ReadOnlyPackStorageCompactionTest {
 
             assertFalse(Files.exists(root.resolve("000001.pack")));
             assertEquals("third", text(reader.readAsStream(1L)));
+        }
+    }
+
+    @Test
+    void aSegmentThatIsGoneDoesNotMeanANewIndex() throws Exception {
+        // One file per segment.
+        try (PackStorage writer = opened(root, 24 + 48)) {
+            writer.save(1L, bytes("one"));
+            writer.save(2L, bytes("two"));
+            writer.save(1L, bytes("new"));
+            writer.save(3L, bytes("three"));
+            PackFollower log = new PackFollower(root, new PackDisk());
+            PackContents contents = log.refresh();
+
+            writer.delete(2L);
+            writer.save(4L, bytes("four"));
+            writer.rebuild();
+
+            assertFalse(Files.exists(root.resolve("000001.pack")));
+            assertFalse(Files.exists(root.resolve("000002.pack")));
+            assertSame(contents, log.refresh());
+            assertEquals(3, contents.index.size());
+            assertEquals(contents.index.size(), contents.segments.size());
         }
     }
 

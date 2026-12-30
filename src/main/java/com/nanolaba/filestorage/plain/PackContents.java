@@ -9,8 +9,10 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentSkipListMap;
 
 /**
@@ -71,10 +73,34 @@ final class PackContents {
     private void commit(PackSegment segment, PackEntry entry) throws IOException {
         PackLocation target = entry.target();
         PackSegment holder = segments.get(target.segment());
-        if (holder != null && (holder == segment
-                || target.offset() + PackEntry.size(target.length()) <= Files.size(holder.file()))) {
+        if (holder != null && (holder == segment || isLongEnough(holder, target))) {
             index.put(entry.id(), target);
         }
+    }
+
+    private static boolean isLongEnough(PackSegment holder, PackLocation target) throws IOException {
+        try {
+            return target.offset() + PackEntry.size(target.length())
+                    <= RefusedAccess.look(() -> Files.size(holder.file()));
+        } catch (NoSuchFileException e) {
+            // Deleted since the reader listed the segments: it finds the copy when it lists them again.
+            return true;
+        }
+    }
+
+    /**
+     * Forgets the segments that are not among these any more, and the files that the index still has in them: all of them
+     * were deleted, or copied to a newer segment, which must have been read before.
+     */
+    void retain(Set<Path> files) {
+        segments.values().removeIf(segment -> !files.contains(segment.file()));
+        List<Long> gone = new ArrayList<>();
+        index.forEach((id, place) -> {
+            if (!segments.containsKey(place.segment())) {
+                gone.add(id);
+            }
+        });
+        gone.forEach(index::remove);
     }
 
     /**
@@ -108,7 +134,7 @@ final class PackContents {
         boolean last = place.equals(lastFile);
         // What is beyond the end of the file stays zero, which the checksums find.
         byte[] bytes = new byte[PackEntry.HEADER_SIZE + place.length()];
-        try (FileChannel file = disk.open(segment.file())) {
+        try (FileChannel file = RefusedAccess.look(() -> disk.open(segment.file()))) {
             Channels.newInputStream(file.position(place.offset())).readNBytes(bytes, 0, bytes.length);
         }
         PackEntry entry = PackEntry.decode(bytes, place.offset(), segment.salt());
