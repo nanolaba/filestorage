@@ -1,4 +1,4 @@
-package com.nanolaba.filestorage.plain;
+package com.nanolaba.filestorage.util;
 
 import org.junit.jupiter.api.Test;
 

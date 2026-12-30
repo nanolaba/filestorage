@@ -63,7 +63,7 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 ### ${en:'When it does not fit', ru:'Когда не подходит'}
 
 - ${en:'The ids are not `Long`: UUIDs and strings are not supported.', ru:'Id — не `Long`: UUID и строки не поддерживаются.'}
-- ${en:'The files have to be in S3 or another cloud: today they are on a disk of the server or in memory', ru:'Файлы должны лежать в S3 или другом облаке: сейчас они хранятся на диске сервера или в памяти'} ([#15](${repo}/issues/15)).
+- ${en:'The files have to be in S3 or another cloud: today they are on a disk of the server, in a database or in memory', ru:'Файлы должны лежать в S3 или другом облаке: сейчас они хранятся на диске сервера, в базе данных или в памяти'} ([#15](${repo}/issues/15)).
 - ${en:'You need a range from the middle of a file, as for an HTTP `Range` request: a stream starts at the beginning, and only `readTail()` reads the end alone.', ru:'Нужен кусок из середины файла, как для HTTP-запроса с `Range`: поток читается с начала, и только `readTail()` читает отдельно конец.'}
 
 ${en:'How it compares with x-file-storage, Apache OpenDAL, Spring Content and others: [Related projects](#related-projects).', ru:'Чем она отличается от x-file-storage, Apache OpenDAL, Spring Content и других: [Похожие проекты](#похожие-проекты).'}
@@ -117,6 +117,7 @@ Spring-бин с `init-method="init"` (см. [Spring](#spring)). Id `1234567` р
 | ${en:'one copy of a file that is attached many times', ru:'один экземпляр файла, приложенного много раз'} | [`DeduplicatingStorage`](#deduplicatingstorage) |
 | ${en:'a hash or another tiny value for every id', ru:'хеш или другое крошечное значение на каждый id'} | [`RecordStorage`](#recordstorage) |
 | ${en:'very many small files', ru:'очень много небольших файлов'} | [`PackStorage`](#packstorage), *${en:'not released yet', ru:'ещё не выпущено'}* |
+| ${en:'small files in the database, without a shared disk', ru:'небольшие файлы в базе данных, без общего диска'} | [`JdbcStorage`](#jdbcstorage), *${en:'not released yet', ru:'ещё не выпущено'}* |
 | ${en:'to read what another application stores', ru:'читать то, что хранит другое приложение'} | [`ReadOnlyFileStorage`](#readonlyfilestorage) |
 | ${en:'to change the storage while the application works', ru:'сменить хранилище, не останавливая приложение'} | [`FallbackStorage`](${en:'#moving-a-running-application-to-another-storage', ru:'#перевод-работающего-приложения-на-другое-хранилище'}) |
 
@@ -399,6 +400,53 @@ ${widget:import(path='${examples}/DeduplicationExample.java', region='copies', w
 - Several processes may read a root, but only one instance in one process may write to it. Versions before 1.1 do not have this storage.<!--en-->
 - Читать корень могут несколько процессов, а писать в него — только один экземпляр в одном процессе. В версиях до 1.1 этого хранилища нет.<!--ru-->
 
+### JdbcStorage
+
+Some applications have a database but no good place for files: several instances without a shared disk, or a backup<!--en-->
+that covers only the database. A `JdbcStorage` keeps small files as rows of one table. JDBC is part of the JDK, so<!--en-->
+there is no new dependency. Create the table yourself; this one is for PostgreSQL:<!--en-->
+У некоторых приложений есть база данных, но нет подходящего места для файлов: экземпляров несколько, а общего диска<!--ru-->
+нет, или резервная копия делается только с базы. `JdbcStorage` хранит небольшие файлы строками одной таблицы. JDBC<!--ru-->
+входит в JDK, поэтому новой зависимости нет. Таблицу создайте сами, эта — для PostgreSQL:<!--ru-->
+
+```sql
+create table stored_file (
+    id        bigint primary key,
+    file_size bigint not null,
+    saved     timestamp not null,    -- ${en:'in UTC', ru:'в UTC'}
+    content   bytea not null         -- ${en:'blob in H2', ru:'в H2 — blob'}
+);
+```
+
+With `JOIN` a file follows the transaction of the application without `stage()`: it is saved with the commit, and a<!--en-->
+rollback takes it back. With Spring:<!--en-->
+С `JOIN` файл следует за транзакцией приложения и без `stage()`: он сохраняется вместе с ней, а откат его отменяет.<!--ru-->
+В Spring:<!--ru-->
+
+${widget:import(path='${examples}/JdbcExample.java', region='jdbc-storage', wrap='true')}
+
+${widget:import(path='${examples}/JdbcExample.java', region='jdbc-attach', wrap='true')}
+
+| ${en:'Setting', ru:'Настройка'} | ${en:'Default', ru:'По умолчанию'} | ${en:'What it does', ru:'Что делает'} |
+|---|---|---|
+| `dataSource` | | ${en:'Where the connections come from, one for every call; use a pool. Required.', ru:'Откуда берутся соединения, по одному на каждый вызов; используйте пул. Обязательна.'} |
+| `table` | `stored_file` | ${en:'The table, with a schema before a dot if it needs one. `init()` checks that it is there and creates nothing.', ru:'Таблица, при необходимости со схемой через точку. `init()` проверяет, что она есть, и ничего не создаёт.'} |
+| `maxFileSize` | 10 ${en:'MB', ru:'МБ'} | ${en:'The largest file that is saved, in bytes, up to 1 GB.', ru:'Наибольший размер сохраняемого файла в байтах, не больше 1 ГБ.'} |
+| `openTransaction` | `REFUSE` | ${en:'What to do with a connection that has autocommit off: `REFUSE` throws a `StorageException`, `JOIN` leaves the commit to the application, `COMMIT` commits after every call.', ru:'Что делать с соединением, у которого выключен автокоммит: `REFUSE` бросает `StorageException`, `JOIN` оставляет коммит приложению, `COMMIT` фиксирует после каждого вызова.'} |
+
+- Autocommit that is off means either a transaction of the application or a pool that gives all its connections so, and JDBC does not tell which. The wrong guess would lose files or commit what the application wants to roll back, so the storage does not guess: with the default the application fails at `init()` instead. Set `COMMIT` for such a pool. With `JOIN` over such a pool a file saved outside a transaction is lost, since nobody commits it; `init()` logs a warning then.<!--en-->
+- Выключенный автокоммит означает либо транзакцию приложения, либо пул, который отдаёт так все соединения, а JDBC их не различает. При неверной догадке файл потеряется или зафиксируется то, что приложение хотело откатить, поэтому хранилище не гадает: по умолчанию приложение упадёт ещё в `init()`. Для такого пула укажите `COMMIT`. С `JOIN` поверх такого пула файл, сохранённый вне транзакции, потеряется, потому что его никто не зафиксирует; об этом `init()` предупреждает в логе.<!--ru-->
+- With `JOIN` call `save()` inside the transaction. Do not `stage()` a file and commit it in `afterCommit()` as [with the other storages](#a-file-in-a-transactional-method): Spring still gives the connection of the transaction that is over, and if the pool has autocommit off, the file is lost without an exception.<!--en-->
+- С `JOIN` вызывайте `save()` внутри транзакции. Не откладывайте файл через `stage()` с фиксацией в `afterCommit()`, как [с другими хранилищами](#файл-в-методе-с-transactional): Spring ещё отдаёт соединение уже законченной транзакции, и если у пула выключен автокоммит, файл пропадёт без исключения.<!--ru-->
+- It is for small files. A file is in memory as a whole while it is saved or read, and a longer content than `maxFileSize` is refused with a `StorageException`; the previous version stays. In return a stream of `readAsStream()` that nobody closes holds no connection.<!--en-->
+- Оно для небольших файлов. При сохранении и чтении файл целиком лежит в памяти, а содержимое больше `maxFileSize` отвергается с `StorageException`, и прежняя версия остаётся. Зато поток из `readAsStream()`, который никто не закрыл, не держит соединение.<!--ru-->
+- The library is tested with PostgreSQL and H2. The statements are plain SQL and may work elsewhere, but try them first.<!--en-->
+- Библиотека проверена с PostgreSQL и H2. Запросы — обычный SQL и могут работать и с другими базами, но сначала проверьте.<!--ru-->
+- `getStorageInfo()` counts the rows on every call, by the day they were saved, in UTC; the files deleted or replaced since are not known.<!--en-->
+- `getStorageInfo()` пересчитывает строки при каждом вызове, по дням сохранения в UTC; об удалённых и заменённых с тех пор файлах ничего не известно.<!--ru-->
+- Several instances and processes may use one table. [`FallbackStorage`](#moving-a-running-application-to-another-storage) moves an application from a disk to the table and back.<!--en-->
+- Одну таблицу могут использовать несколько экземпляров и процессов. Перевести приложение с диска на таблицу и обратно поможет [`FallbackStorage`](#перевод-работающего-приложения-на-другое-хранилище).<!--ru-->
+
 ## ${en:'Saving', ru:'Сохранение'}
 
 `save(id, in)` replaces the file with this id and closes the input, whether it succeeds or not; if it<!--en-->
@@ -444,8 +492,8 @@ Where Spring commits the transaction, see [A file in a `@Transactional` method](
 - `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл в `FileStorage` нельзя заменить, пока открыт его поток: сохранение повторяет попытки около двух секунд и завершается ошибкой, поэтому закрывайте потоки сразу. Пока один процесс заменяет там файл, другой может несколько миллисекунд его не находить; внутри одного хранилища такого не бывает.<!--ru-->
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.<!--en-->
 - `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.<!--ru-->
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.<!--en-->
-- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage` и в `EncryptedProxyStorage` поверх любого из них.<!--ru-->
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage`, `JdbcStorage` and an `EncryptedProxyStorage` over one of them implement it.<!--en-->
+- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage`, `JdbcStorage` и в `EncryptedProxyStorage` поверх любого из них.<!--ru-->
 - `delete(id)` of a missing file does nothing.<!--en-->
 - `delete(id)` отсутствующего файла ничего не делает.<!--ru-->
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.<!--en-->
@@ -461,7 +509,8 @@ ${widget:import(path='${examples}/MaintenanceExample.java', region='cleanup', wr
 | ${en:'Reading a file that is not there', ru:'Чтение отсутствующего файла'} | `StorageFileNotFoundException` |
 | ${en:'Reading a damaged record of a `RecordStorage`, or a damaged packed file of a `PackStorage`', ru:'Чтение повреждённой записи `RecordStorage` или повреждённого упакованного файла `PackStorage`'} | `StorageFileDamagedException` |
 | ${en:'Saving a file over `maxPackedSize` to a `PackStorage` without a `largeStorage`', ru:'Сохранение файла больше `maxPackedSize` в `PackStorage` без `largeStorage`'} | `StorageException` |
-| ${en:'Reading a file of a `DeduplicatingStorage` whose content is missing or has another size', ru:'Чтение файла `DeduplicatingStorage`, у которого пропало содержимое или изменился его размер'} | `StorageFileDamagedException` |
+| ${en:'Saving a file over `maxFileSize` to a `JdbcStorage`, or a connection with autocommit off under `REFUSE`', ru:'Сохранение файла больше `maxFileSize` в `JdbcStorage` или соединение с выключенным автокоммитом при `REFUSE`'} | `StorageException` |
+| ${en:'Reading a file of a `DeduplicatingStorage` or a `JdbcStorage` whose content is missing or has another size', ru:'Чтение файла `DeduplicatingStorage` или `JdbcStorage`, у которого пропало содержимое или изменился его размер'} | `StorageFileDamagedException` |
 | ${en:'Reading a file of an `EncryptedProxyStorage` that was changed on the disk', ru:'Чтение файла `EncryptedProxyStorage`, который изменили на диске'} | ${en:'`StorageFileDamagedException`, or an `IOException` of the stream', ru:'`StorageFileDamagedException` или `IOException` потока'} |
 | ${en:'Any other failure, such as an I/O error', ru:'Любая другая ошибка, например ввода-вывода'} | `StorageException` |
 | ${en:'A method the storage does not support, such as `save` of a `ReadOnlyFileStorage`', ru:'Метод, который хранилище не поддерживает, например `save` у `ReadOnlyFileStorage`'} | `UnsupportedOperationException` |
@@ -496,6 +545,9 @@ A `PackStorage` only adds to the end of the last segment. A save that a crash cu
 `init()`, with a warning in the log, and the previous version stays.<!--en-->
 `PackStorage` только дописывает в конец последнего сегмента. Сохранение, которое оборвал сбой, следующий `init()`<!--ru-->
 отбрасывает с предупреждением в логе, и остаётся прежняя версия.<!--ru-->
+
+A `JdbcStorage` is as durable as the database makes a transaction.<!--en-->
+`JdbcStorage` хранит файлы настолько надёжно, насколько база данных хранит свои транзакции.<!--ru-->
 
 ## ${en:'Statistics', ru:'Статистика'}
 
@@ -674,8 +726,8 @@ ids never wait for each other. A `StagedSave` is used by one thread at a time.<!
 
 ## ${en:'Related projects', ru:'Похожие проекты'}
 
-Compared on 2026-12-27 with the versions in the table headers, from their documentation and sources, without running them. The upper part is about files on the local disk, the only place where FileStorage keeps them. ✅ = out of the box, ➖ = partial, ❌ = not found.<!--en-->
-Сравнение от 27.12.2026 с версиями из заголовка таблицы, по документации и исходникам, без запуска. Верхняя часть — о файлах на локальном диске: только там их и хранит FileStorage. ✅ — есть из коробки, ➖ — частично, ❌ — не найдено.<!--ru-->
+Compared on 2026-12-27 with the versions in the table headers, from their documentation and sources, without running them. The upper part is about files on the local disk, which is what FileStorage is mostly for. ✅ = out of the box, ➖ = partial, ❌ = not found.<!--en-->
+Сравнение от 27.12.2026 с версиями из заголовка таблицы, по документации и исходникам, без запуска. Верхняя часть — о файлах на локальном диске: в основном для них FileStorage и сделана. ✅ — есть из коробки, ➖ — частично, ❌ — не найдено.<!--ru-->
 
 | | **FileStorage** | [x-file-storage][xfs] 2.3.0 | [OpenDAL][opendal] Java 0.51.0 | [Spring Content][sc] 3.0.17 | [temesoft/file-storage][temesoft] 1.14.0 |
 |---|:-:|:-:|:-:|:-:|:-:|
@@ -749,6 +801,7 @@ ${widget:if(cond='endsWith(${devVersion}, -SNAPSHOT)')}
 **${pom.version}** (${en:'in development', ru:'в разработке'})
 
 - ${en:'`PackStorage` keeps many small files in a few large ones, and `PackExport` takes them out of a backup.', ru:'`PackStorage` хранит множество небольших файлов в нескольких больших, а `PackExport` достаёт их из резервной копии.'}
+- ${en:'`JdbcStorage` keeps small files in a table of a database, where they can follow the transaction of the application by themselves.', ru:'`JdbcStorage` хранит небольшие файлы в таблице базы данных, где они могут сами следовать за транзакцией приложения.'}
 - ${en:'Fixed: on Windows a `FileStorage` could fail to read a file, or not find it, at the moment a save replaced it; `size()` could then return 0 and `isExists()` `false`.', ru:'Исправлено: в Windows `FileStorage` мог не прочитать или не найти файл в тот миг, когда сохранение его заменяло; `size()` мог тогда вернуть 0, а `isExists()` — `false`.'}
 
 ${widget:endIf}

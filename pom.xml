@@ -9,9 +9,9 @@
     <name>Nanolaba FileStorage</name>
     <url>https://github.com/nanolaba/filestorage</url>
     <description>A small Java 17 library that keeps files by a numeric id: on disk, one file per id under a directory
-        tree, in memory, gzip-compressed or encrypted, with equal files stored once or small ones packed into a few
-        large files. Atomic saves that never leave a half-written file, staged saves that follow a database transaction,
-        SHA-256 of every save, and daily statistics of files, bytes and free space.
+        tree, in memory or in a database, gzip-compressed or encrypted, with equal files stored once or small ones
+        packed into a few large files. Atomic saves that never leave a half-written file, staged saves that follow a
+        database transaction, SHA-256 of every save, and daily statistics of files, bytes and free space.
     </description>
 
     <version>2.0-SNAPSHOT</version>
@@ -38,6 +38,7 @@
         <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
         <spring.version>7.1.1</spring.version>
         <h2.version>2.6.260</h2.version>
+        <postgresql.version>42.7.15</postgresql.version>
 
         <!-- Maven plugins -->
         <maven-clean-plugin.version>3.5.0</maven-clean-plugin.version>
@@ -120,7 +121,7 @@
             <version>${pitest-junit5-plugin.version}</version>
             <scope>test</scope>
         </dependency>
-        <!-- only for SpringTransactionExample, the sample of the README with @Transactional -->
+        <!-- only for the tests of JdbcStorage and the samples of the README with a transaction -->
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-context</artifactId>
@@ -137,6 +138,13 @@
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
             <version>${h2.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- only for the tests of JdbcStorage with -Dfilestorage.postgres -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>${postgresql.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -210,9 +218,10 @@
                     <skip>${pit.skip}</skip>
                     <threads>${pit.threads}</threads>
                     <mutationThreshold>${pit.mutationThreshold}</mutationThreshold>
-                    <!-- it checks Spring, not the library, and would start a Spring context in every worker process -->
+                    <!-- they check Spring, not the library, and would start a Spring context in every worker process -->
                     <excludedTestClasses>
                         <param>com.nanolaba.filestorage.examples.SpringTransactionExample</param>
+                        <param>com.nanolaba.filestorage.examples.JdbcExample</param>
                     </excludedTestClasses>
                     <environmentVariables>
                         <NANOLOG_AGENT>off</NANOLOG_AGENT>

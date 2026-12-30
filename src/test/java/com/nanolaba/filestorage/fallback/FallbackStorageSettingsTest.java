@@ -3,6 +3,7 @@ package com.nanolaba.filestorage.fallback;
 import com.nanolaba.filestorage.IStorage;
 import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.gzip.GzipProxyStorage;
+import com.nanolaba.filestorage.jdbc.JdbcStorage;
 import com.nanolaba.filestorage.memory.MemoryStorage;
 import com.nanolaba.filestorage.plain.DeduplicatingStorage;
 import com.nanolaba.filestorage.plain.FileStorage;
@@ -11,10 +12,15 @@ import com.nanolaba.filestorage.plain.RecordStorage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+import javax.sql.DataSource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 
 import static com.nanolaba.filestorage.TestStreams.bytes;
@@ -141,6 +147,42 @@ class FallbackStorageSettingsTest {
         refused(gzipOver(files(root, "dt")), files(root, "dt"));
         refused(records(tempDir.resolve("records")), records(tempDir.resolve("records")));
         refused(deduplicating(tempDir.resolve("contents"), null), deduplicating(tempDir.resolve("contents"), null));
+    }
+
+    /**
+     * The mistake to expect: another storage between them, as gzip, over the table of the application.
+     */
+    @Test
+    void twoStoragesOfOneTableAreRefused() throws Exception {
+        DataSource database = database("one", "stored_file", "scan");
+        JdbcStorage files = table(database, "stored_file");
+
+        refused(gzipOver(table(database, "stored_file")), files);
+        refused(files, table(database, "STORED_FILE"));
+
+        fallback(table(database, "scan"), files);
+        fallback(table(database("another", "stored_file"), "stored_file"), files);
+        fallback(new MemoryStorage(), files);
+        fallback(files, new MemoryStorage());
+    }
+
+    private DataSource database(String name, String... tables) throws SQLException {
+        DataSource database = new DriverManagerDataSource("jdbc:h2:mem:" + tempDir.getFileName() + name + ";DB_CLOSE_DELAY=-1");
+        try (Connection connection = database.getConnection(); Statement statement = connection.createStatement()) {
+            for (String table : tables) {
+                statement.execute("create table " + table + " (id bigint primary key, file_size bigint not null, "
+                        + "saved timestamp not null, content blob not null)");
+            }
+        }
+        return database;
+    }
+
+    private static JdbcStorage table(DataSource database, String table) throws Exception {
+        JdbcStorage storage = new JdbcStorage();
+        storage.setDataSource(database);
+        storage.setTable(table);
+        storage.init();
+        return storage;
     }
 
     /**

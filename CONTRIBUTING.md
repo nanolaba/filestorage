@@ -16,6 +16,7 @@ mvn verify -Dgpg.skip=true -Dcheck=true
 
 - The `test` phase runs JUnit and then pitest with a 100% mutation threshold: every change to the code of the library needs tests that kill its mutants. A mutant that no test can kill means the code can be simpler.
 - For a quick loop, run the tests without pitest: `mvn test -Dpit.skip=true -Dtest=SomeTest`.
+- The tests of `JdbcStorage` run on H2 in memory. CI runs them on PostgreSQL too, and you can with an empty database of yours: `mvn test -Dpit.skip=true -Dtest=Jdbc*Test "-Dfilestorage.postgres=jdbc:postgresql://localhost:5432/test?user=test&password=test"`.
 - The library targets Java 17; do not use newer APIs. CI builds on JDK 17, 21 and 25, on Linux and Windows: the storage behaves differently on Windows, where a file can be renamed over only when nobody holds it and a directory can not be forced to the disk.
 - Javadoc is built with `doclint=all` and fails on a warning: every public and protected class, constructor, method and field needs a comment, in English.
 - Tests write only to JUnit `@TempDir` directories.

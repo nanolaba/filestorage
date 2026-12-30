@@ -28,7 +28,18 @@ public final class DayChanges {
      * @param bytes the size of the version
      */
     public void saved(LocalDate day, long bytes) {
-        add(day, new DayRecord(1, bytes, 0, 0, 0, 0, -1, -1));
+        saved(day, 1, bytes);
+    }
+
+    /**
+     * Several versions saved on {@code day}.
+     *
+     * @param day   the day of the saves
+     * @param files the number of versions
+     * @param bytes their size
+     */
+    public void saved(LocalDate day, long files, long bytes) {
+        add(day, new DayRecord(files, bytes, 0, 0, 0, 0, -1, -1));
     }
 
     /**

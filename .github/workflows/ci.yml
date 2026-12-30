@@ -38,3 +38,29 @@ jobs:
         # newer JDKs run the tests alone
         shell: bash
         run: mvn -B --no-transfer-progress -Dgpg.skip=true -Dcheck=true -Dpit.skip=${{ matrix.java != 17 }} verify
+
+  postgresql:
+    name: PostgreSQL
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+
+      - name: Start PostgreSQL
+        # The image has it installed and stopped. The database lives as long as the job, so its password is no secret
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "create role test login password 'test'"
+          sudo -u postgres createdb --owner=test test
+
+      - name: Test JdbcStorage
+        # The other jobs run these tests on H2, which does not refuse the rest of a transaction after a failed statement
+        run: >-
+          mvn -B --no-transfer-progress -Dpit.skip=true -Dtest='Jdbc*Test'
+          '-Dfilestorage.postgres=jdbc:postgresql://localhost:5432/test?user=test&password=test' test

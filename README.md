@@ -40,7 +40,7 @@ id 1234567, which `cp`, `rsync` and a backup copy as they are, and a gzip storag
 ### When it does not fit
 
 - The ids are not `Long`: UUIDs and strings are not supported.
-- The files have to be in S3 or another cloud: today they are on a disk of the server or in memory ([#15](https://github.com/nanolaba/filestorage/issues/15)).
+- The files have to be in S3 or another cloud: today they are on a disk of the server, in a database or in memory ([#15](https://github.com/nanolaba/filestorage/issues/15)).
 - You need a range from the middle of a file, as for an HTTP `Range` request: a stream starts at the beginning, and only `readTail()` reads the end alone.
 
 How it compares with x-file-storage, Apache OpenDAL, Spring Content and others: [Related projects](#related-projects).
@@ -58,6 +58,7 @@ How it compares with x-file-storage, Apache OpenDAL, Spring Content and others: 
 	- 4.6 [RecordStorage](#recordstorage)
 	- 4.7 [PackStorage](#packstorage)
 	- 4.8 [DeduplicatingStorage](#deduplicatingstorage)
+	- 4.9 [JdbcStorage](#jdbcstorage)
 - 5 [Saving](#saving)
 	- 5.1 [Content the application produces: write](#content-the-application-produces-write)
 	- 5.2 [A file in a database transaction: stage](#a-file-in-a-database-transaction-stage)
@@ -150,6 +151,7 @@ every group but the last is a directory, the last one the file name, so the file
 | one copy of a file that is attached many times | [`DeduplicatingStorage`](#deduplicatingstorage) |
 | a hash or another tiny value for every id | [`RecordStorage`](#recordstorage) |
 | very many small files | [`PackStorage`](#packstorage), *not released yet* |
+| small files in the database, without a shared disk | [`JdbcStorage`](#jdbcstorage), *not released yet* |
 | to read what another application stores | [`ReadOnlyFileStorage`](#readonlyfilestorage) |
 | to change the storage while the application works | [`FallbackStorage`](#moving-a-running-application-to-another-storage) |
 
@@ -473,6 +475,58 @@ storage.forEachId(id -> {
 - A `GzipProxyStorage` works over it, with the same level for all files: equal files give equal `.gz` files, except between `save()` and `write()`, and possibly after an update of the JDK. An `EncryptedProxyStorage` over it finds no copies, since a file is encrypted in another way every time.
 - Several processes may read a root, but only one instance in one process may write to it. Versions before 1.1 do not have this storage.
 
+### JdbcStorage
+
+Some applications have a database but no good place for files: several instances without a shared disk, or a backup
+that covers only the database. A `JdbcStorage` keeps small files as rows of one table. JDBC is part of the JDK, so
+there is no new dependency. Create the table yourself; this one is for PostgreSQL:
+
+```sql
+create table stored_file (
+    id        bigint primary key,
+    file_size bigint not null,
+    saved     timestamp not null,    -- in UTC
+    content   bytea not null         -- blob in H2
+);
+```
+
+With `JOIN` a file follows the transaction of the application without `stage()`: it is saved with the commit, and a
+rollback takes it back. With Spring:
+
+```java
+@Bean(initMethod = "init")
+public JdbcStorage storage(DataSource dataSource) {
+    JdbcStorage storage = new JdbcStorage();
+    storage.setDataSource(new TransactionAwareDataSourceProxy(dataSource));     // the connection of the
+    storage.setOpenTransaction(OpenTransaction.JOIN);                           // transaction, if there is one
+    storage.setTable("stored_file");
+    return storage;
+}
+```
+
+```java
+@Transactional(rollbackFor = StorageException.class)            // a checked exception: no rollback without it
+public void attach(long documentId, long fileId, InputStream upload) throws StorageException {
+    SaveResult saved = storage.save(fileId, upload);
+    jdbc.update("insert into attachment (document_id, file_id, sha256) values (?, ?, ?)",
+            documentId, fileId, saved.getSha256());             // if it fails, the file is not saved either
+}
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `dataSource` | | Where the connections come from, one for every call; use a pool. Required. |
+| `table` | `stored_file` | The table, with a schema before a dot if it needs one. `init()` checks that it is there and creates nothing. |
+| `maxFileSize` | 10 MB | The largest file that is saved, in bytes, up to 1 GB. |
+| `openTransaction` | `REFUSE` | What to do with a connection that has autocommit off: `REFUSE` throws a `StorageException`, `JOIN` leaves the commit to the application, `COMMIT` commits after every call. |
+
+- Autocommit that is off means either a transaction of the application or a pool that gives all its connections so, and JDBC does not tell which. The wrong guess would lose files or commit what the application wants to roll back, so the storage does not guess: with the default the application fails at `init()` instead. Set `COMMIT` for such a pool. With `JOIN` over such a pool a file saved outside a transaction is lost, since nobody commits it; `init()` logs a warning then.
+- With `JOIN` call `save()` inside the transaction. Do not `stage()` a file and commit it in `afterCommit()` as [with the other storages](#a-file-in-a-transactional-method): Spring still gives the connection of the transaction that is over, and if the pool has autocommit off, the file is lost without an exception.
+- It is for small files. A file is in memory as a whole while it is saved or read, and a longer content than `maxFileSize` is refused with a `StorageException`; the previous version stays. In return a stream of `readAsStream()` that nobody closes holds no connection.
+- The library is tested with PostgreSQL and H2. The statements are plain SQL and may work elsewhere, but try them first.
+- `getStorageInfo()` counts the rows on every call, by the day they were saved, in UTC; the files deleted or replaced since are not known.
+- Several instances and processes may use one table. [`FallbackStorage`](#moving-a-running-application-to-another-storage) moves an application from a disk to the table and back.
+
 ## Saving
 
 `save(id, in)` replaces the file with this id and closes the input, whether it succeeds or not; if it
@@ -526,7 +580,7 @@ Where Spring commits the transaction, see [A file in a `@Transactional` method](
 
 - `readAsStream(id)` opens the file; the caller closes the stream. `read(id, out)` copies it into a stream and leaves that stream open. On Windows a file of a `FileStorage` can't be replaced while a stream of it is open: the save tries for about two seconds and then fails, so close the streams soon. While one process replaces a file there, another may not find it for a few milliseconds; within one storage that can't happen.
 - `size(id)` is the size as saved, `0` for a missing file; `isExists(id)` tells whether there is a file.
-- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage` and an `EncryptedProxyStorage` over one of them implement it.
+- `readTail(id, maxBytes)` reads the end of a file and its size at once, for a format that keeps something there. `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage`, `JdbcStorage` and an `EncryptedProxyStorage` over one of them implement it.
 - `delete(id)` of a missing file does nothing.
 - `forEachId(action)` visits every stored id, in no particular order: to find the files a database no longer refers to, or to check every file. A staged file is not visited until it is committed.
 
@@ -550,7 +604,8 @@ for (Long id : orphans) {
 | Reading a file that is not there | `StorageFileNotFoundException` |
 | Reading a damaged record of a `RecordStorage`, or a damaged packed file of a `PackStorage` | `StorageFileDamagedException` |
 | Saving a file over `maxPackedSize` to a `PackStorage` without a `largeStorage` | `StorageException` |
-| Reading a file of a `DeduplicatingStorage` whose content is missing or has another size | `StorageFileDamagedException` |
+| Saving a file over `maxFileSize` to a `JdbcStorage`, or a connection with autocommit off under `REFUSE` | `StorageException` |
+| Reading a file of a `DeduplicatingStorage` or a `JdbcStorage` whose content is missing or has another size | `StorageFileDamagedException` |
 | Reading a file of an `EncryptedProxyStorage` that was changed on the disk | `StorageFileDamagedException`, or an `IOException` of the stream |
 | Any other failure, such as an I/O error | `StorageException` |
 | A method the storage does not support, such as `save` of a `ReadOnlyFileStorage` | `UnsupportedOperationException` |
@@ -573,6 +628,8 @@ record reads it again, and a save that fails puts the previous record back.
 
 A `PackStorage` only adds to the end of the last segment. A save that a crash cut off is dropped at the next
 `init()`, with a warning in the log, and the previous version stays.
+
+A `JdbcStorage` is as durable as the database makes a transaction.
 
 ## Statistics
 
@@ -769,7 +826,7 @@ ids never wait for each other. A `StagedSave` is used by one thread at a time.
 
 ## Related projects
 
-Compared on 2026-12-27 with the versions in the table headers, from their documentation and sources, without running them. The upper part is about files on the local disk, the only place where FileStorage keeps them. ✅ = out of the box, ➖ = partial, ❌ = not found.
+Compared on 2026-12-27 with the versions in the table headers, from their documentation and sources, without running them. The upper part is about files on the local disk, which is what FileStorage is mostly for. ✅ = out of the box, ➖ = partial, ❌ = not found.
 
 | | **FileStorage** | [x-file-storage][xfs] 2.3.0 | [OpenDAL][opendal] Java 0.51.0 | [Spring Content][sc] 3.0.17 | [temesoft/file-storage][temesoft] 1.14.0 |
 |---|:-:|:-:|:-:|:-:|:-:|
@@ -829,6 +886,7 @@ JDK 17 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md).
 **2.0-SNAPSHOT** (in development)
 
 - `PackStorage` keeps many small files in a few large ones, and `PackExport` takes them out of a backup.
+- `JdbcStorage` keeps small files in a table of a database, where they can follow the transaction of the application by themselves.
 - Fixed: on Windows a `FileStorage` could fail to read a file, or not find it, at the moment a save replaced it; `size()` could then return 0 and `isExists()` `false`.
 
 **1.1**

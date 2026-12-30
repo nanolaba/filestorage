@@ -9,6 +9,7 @@ import com.nanolaba.filestorage.StorageException;
 import com.nanolaba.filestorage.StorageFileNotFoundException;
 import com.nanolaba.filestorage.encrypted.EncryptedProxyStorage;
 import com.nanolaba.filestorage.gzip.GzipProxyStorage;
+import com.nanolaba.filestorage.jdbc.JdbcStorage;
 import com.nanolaba.filestorage.plain.DeduplicatingStorage;
 import com.nanolaba.filestorage.plain.FileStorage;
 import com.nanolaba.filestorage.plain.PackStorage;
@@ -120,8 +121,10 @@ public class FallbackStorage implements IStorage {
 
     /**
      * Checks the two storages. Two that keep their files in the same place are refused, since every saved file would be
-     * deleted as its own previous version: one storage on both sides or two of the same root directory, also under a
-     * {@link GzipProxyStorage}, an {@link EncryptedProxyStorage} or another {@code FallbackStorage}. It can't tell for storages outside this library.
+     * deleted as its own previous version: one storage on both sides, two of the same root directory or two
+     * {@link JdbcStorage} over the same table of the same {@code DataSource}, also under a {@link GzipProxyStorage}, an
+     * {@link EncryptedProxyStorage} or another {@code FallbackStorage}. It can't tell for storages outside this
+     * library, nor for two {@code DataSource} objects of one database.
      *
      * @throws StorageException if both keep their files in the same place, or their root directories can't be compared
      * @throws IllegalStateException if one of them is not set
@@ -135,7 +138,7 @@ public class FallbackStorage implements IStorage {
         }
         for (IStorage first : keepers(primary).toList()) {
             for (IStorage second : keepers(previous).toList()) {
-                if (first == second || sameRoot(root(first), root(second))) {
+                if (first == second || sameRoot(root(first), root(second)) || sameTable(first, second)) {
                     throw new StorageException("The primary and the previous storage keep their files in the same "
                             + "place: every saved file would be deleted as its own previous version", null);
                 }
@@ -185,6 +188,15 @@ public class FallbackStorage implements IStorage {
             throw new StorageException("Can't compare the root directories " + first + " and " + second
                     + ": initialize the primary and the previous storage first", e, null);
         }
+    }
+
+    /**
+     * Two objects that lead to one database can't be told; a name in another case may be the same table.
+     */
+    private static boolean sameTable(IStorage first, IStorage second) {
+        return first instanceof JdbcStorage && second instanceof JdbcStorage
+                && ((JdbcStorage) first).getDataSource() == ((JdbcStorage) second).getDataSource()
+                && ((JdbcStorage) first).getTable().equalsIgnoreCase(((JdbcStorage) second).getTable());
     }
 
     private Opened opened() {

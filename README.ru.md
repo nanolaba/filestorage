@@ -40,7 +40,7 @@
 ### Когда не подходит
 
 - Id — не `Long`: UUID и строки не поддерживаются.
-- Файлы должны лежать в S3 или другом облаке: сейчас они хранятся на диске сервера или в памяти ([#15](https://github.com/nanolaba/filestorage/issues/15)).
+- Файлы должны лежать в S3 или другом облаке: сейчас они хранятся на диске сервера, в базе данных или в памяти ([#15](https://github.com/nanolaba/filestorage/issues/15)).
 - Нужен кусок из середины файла, как для HTTP-запроса с `Range`: поток читается с начала, и только `readTail()` читает отдельно конец.
 
 Чем она отличается от x-file-storage, Apache OpenDAL, Spring Content и других: [Похожие проекты](#похожие-проекты).
@@ -58,6 +58,7 @@
 	- 4.6 [RecordStorage](#recordstorage)
 	- 4.7 [PackStorage](#packstorage)
 	- 4.8 [DeduplicatingStorage](#deduplicatingstorage)
+	- 4.9 [JdbcStorage](#jdbcstorage)
 - 5 [Сохранение](#сохранение)
 	- 5.1 [Содержимое, которое производит приложение: write](#содержимое-которое-производит-приложение-write)
 	- 5.2 [Файл в транзакции базы данных: stage](#файл-в-транзакции-базы-данных-stage)
@@ -150,6 +151,7 @@ Spring-бин с `init-method="init"` (см. [Spring](#spring)). Id `1234567` р
 | один экземпляр файла, приложенного много раз | [`DeduplicatingStorage`](#deduplicatingstorage) |
 | хеш или другое крошечное значение на каждый id | [`RecordStorage`](#recordstorage) |
 | очень много небольших файлов | [`PackStorage`](#packstorage), *ещё не выпущено* |
+| небольшие файлы в базе данных, без общего диска | [`JdbcStorage`](#jdbcstorage), *ещё не выпущено* |
 | читать то, что хранит другое приложение | [`ReadOnlyFileStorage`](#readonlyfilestorage) |
 | сменить хранилище, не останавливая приложение | [`FallbackStorage`](#перевод-работающего-приложения-на-другое-хранилище) |
 
@@ -474,6 +476,58 @@ storage.forEachId(id -> {
 - `GzipProxyStorage` поверх него работает, если уровень сжатия у всех файлов один: одинаковые файлы дают одинаковые `.gz` — кроме сохранённых через `save()` и через `write()` и, возможно, после обновления JDK. `EncryptedProxyStorage` поверх него копий не находит: файл каждый раз шифруется по-другому.
 - Читать корень могут несколько процессов, а писать в него — только один экземпляр в одном процессе. В версиях до 1.1 этого хранилища нет.
 
+### JdbcStorage
+
+У некоторых приложений есть база данных, но нет подходящего места для файлов: экземпляров несколько, а общего диска
+нет, или резервная копия делается только с базы. `JdbcStorage` хранит небольшие файлы строками одной таблицы. JDBC
+входит в JDK, поэтому новой зависимости нет. Таблицу создайте сами, эта — для PostgreSQL:
+
+```sql
+create table stored_file (
+    id        bigint primary key,
+    file_size bigint not null,
+    saved     timestamp not null,    -- в UTC
+    content   bytea not null         -- в H2 — blob
+);
+```
+
+С `JOIN` файл следует за транзакцией приложения и без `stage()`: он сохраняется вместе с ней, а откат его отменяет.
+В Spring:
+
+```java
+@Bean(initMethod = "init")
+public JdbcStorage storage(DataSource dataSource) {
+    JdbcStorage storage = new JdbcStorage();
+    storage.setDataSource(new TransactionAwareDataSourceProxy(dataSource));     // the connection of the
+    storage.setOpenTransaction(OpenTransaction.JOIN);                           // transaction, if there is one
+    storage.setTable("stored_file");
+    return storage;
+}
+```
+
+```java
+@Transactional(rollbackFor = StorageException.class)            // a checked exception: no rollback without it
+public void attach(long documentId, long fileId, InputStream upload) throws StorageException {
+    SaveResult saved = storage.save(fileId, upload);
+    jdbc.update("insert into attachment (document_id, file_id, sha256) values (?, ?, ?)",
+            documentId, fileId, saved.getSha256());             // if it fails, the file is not saved either
+}
+```
+
+| Настройка | По умолчанию | Что делает |
+|---|---|---|
+| `dataSource` | | Откуда берутся соединения, по одному на каждый вызов; используйте пул. Обязательна. |
+| `table` | `stored_file` | Таблица, при необходимости со схемой через точку. `init()` проверяет, что она есть, и ничего не создаёт. |
+| `maxFileSize` | 10 МБ | Наибольший размер сохраняемого файла в байтах, не больше 1 ГБ. |
+| `openTransaction` | `REFUSE` | Что делать с соединением, у которого выключен автокоммит: `REFUSE` бросает `StorageException`, `JOIN` оставляет коммит приложению, `COMMIT` фиксирует после каждого вызова. |
+
+- Выключенный автокоммит означает либо транзакцию приложения, либо пул, который отдаёт так все соединения, а JDBC их не различает. При неверной догадке файл потеряется или зафиксируется то, что приложение хотело откатить, поэтому хранилище не гадает: по умолчанию приложение упадёт ещё в `init()`. Для такого пула укажите `COMMIT`. С `JOIN` поверх такого пула файл, сохранённый вне транзакции, потеряется, потому что его никто не зафиксирует; об этом `init()` предупреждает в логе.
+- С `JOIN` вызывайте `save()` внутри транзакции. Не откладывайте файл через `stage()` с фиксацией в `afterCommit()`, как [с другими хранилищами](#файл-в-методе-с-transactional): Spring ещё отдаёт соединение уже законченной транзакции, и если у пула выключен автокоммит, файл пропадёт без исключения.
+- Оно для небольших файлов. При сохранении и чтении файл целиком лежит в памяти, а содержимое больше `maxFileSize` отвергается с `StorageException`, и прежняя версия остаётся. Зато поток из `readAsStream()`, который никто не закрыл, не держит соединение.
+- Библиотека проверена с PostgreSQL и H2. Запросы — обычный SQL и могут работать и с другими базами, но сначала проверьте.
+- `getStorageInfo()` пересчитывает строки при каждом вызове, по дням сохранения в UTC; об удалённых и заменённых с тех пор файлах ничего не известно.
+- Одну таблицу могут использовать несколько экземпляров и процессов. Перевести приложение с диска на таблицу и обратно поможет [`FallbackStorage`](#перевод-работающего-приложения-на-другое-хранилище).
+
 ## Сохранение
 
 `save(id, in)` заменяет файл с этим id и закрывает входной поток, успешно или нет; при неудаче остаётся
@@ -527,7 +581,7 @@ void attach(Connection connection, long documentId, long fileId, InputStream upl
 
 - `readAsStream(id)` открывает файл; закрывает поток вызывающий. `read(id, out)` копирует файл в поток и оставляет этот поток открытым. В Windows файл в `FileStorage` нельзя заменить, пока открыт его поток: сохранение повторяет попытки около двух секунд и завершается ошибкой, поэтому закрывайте потоки сразу. Пока один процесс заменяет там файл, другой может несколько миллисекунд его не находить; внутри одного хранилища такого не бывает.
 - `size(id)` — размер в том виде, в каком файл сохранили, `0` для отсутствующего; `isExists(id)` говорит, есть ли файл.
-- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage` и в `EncryptedProxyStorage` поверх любого из них.
+- `readTail(id, maxBytes)` за один раз читает конец файла и его размер — для формата, который хранит там что-нибудь. Есть в `FileStorage`, `MemoryStorage`, `RecordStorage`, `PackStorage`, `DeduplicatingStorage`, `JdbcStorage` и в `EncryptedProxyStorage` поверх любого из них.
 - `delete(id)` отсутствующего файла ничего не делает.
 - `forEachId(action)` обходит все хранимые id в произвольном порядке: чтобы найти файлы, на которые база больше не ссылается, или проверить каждый файл. Подготовленный через `stage()` файл не попадает в обход, пока его не зафиксируют.
 
@@ -551,7 +605,8 @@ for (Long id : orphans) {
 | Чтение отсутствующего файла | `StorageFileNotFoundException` |
 | Чтение повреждённой записи `RecordStorage` или повреждённого упакованного файла `PackStorage` | `StorageFileDamagedException` |
 | Сохранение файла больше `maxPackedSize` в `PackStorage` без `largeStorage` | `StorageException` |
-| Чтение файла `DeduplicatingStorage`, у которого пропало содержимое или изменился его размер | `StorageFileDamagedException` |
+| Сохранение файла больше `maxFileSize` в `JdbcStorage` или соединение с выключенным автокоммитом при `REFUSE` | `StorageException` |
+| Чтение файла `DeduplicatingStorage` или `JdbcStorage`, у которого пропало содержимое или изменился его размер | `StorageFileDamagedException` |
 | Чтение файла `EncryptedProxyStorage`, который изменили на диске | `StorageFileDamagedException` или `IOException` потока |
 | Любая другая ошибка, например ввода-вывода | `StorageException` |
 | Метод, который хранилище не поддерживает, например `save` у `ReadOnlyFileStorage` | `UnsupportedOperationException` |
@@ -574,6 +629,8 @@ for (Long id : orphans) {
 
 `PackStorage` только дописывает в конец последнего сегмента. Сохранение, которое оборвал сбой, следующий `init()`
 отбрасывает с предупреждением в логе, и остаётся прежняя версия.
+
+`JdbcStorage` хранит файлы настолько надёжно, насколько база данных хранит свои транзакции.
 
 ## Статистика
 
@@ -771,7 +828,7 @@ nanolog.logger=com.nanolaba.logging.Slf4jLogger
 
 ## Похожие проекты
 
-Сравнение от 27.12.2026 с версиями из заголовка таблицы, по документации и исходникам, без запуска. Верхняя часть — о файлах на локальном диске: только там их и хранит FileStorage. ✅ — есть из коробки, ➖ — частично, ❌ — не найдено.
+Сравнение от 27.12.2026 с версиями из заголовка таблицы, по документации и исходникам, без запуска. Верхняя часть — о файлах на локальном диске: в основном для них FileStorage и сделана. ✅ — есть из коробки, ➖ — частично, ❌ — не найдено.
 
 | | **FileStorage** | [x-file-storage][xfs] 2.3.0 | [OpenDAL][opendal] Java 0.51.0 | [Spring Content][sc] 3.0.17 | [temesoft/file-storage][temesoft] 1.14.0 |
 |---|:-:|:-:|:-:|:-:|:-:|
@@ -831,6 +888,7 @@ mvn verify -Dgpg.skip=true       # the jars, with Javadoc that fails on a missin
 **2.0-SNAPSHOT** (в разработке)
 
 - `PackStorage` хранит множество небольших файлов в нескольких больших, а `PackExport` достаёт их из резервной копии.
+- `JdbcStorage` хранит небольшие файлы в таблице базы данных, где они могут сами следовать за транзакцией приложения.
 - Исправлено: в Windows `FileStorage` мог не прочитать или не найти файл в тот миг, когда сохранение его заменяло; `size()` мог тогда вернуть 0, а `isExists()` — `false`.
 
 **1.1**
