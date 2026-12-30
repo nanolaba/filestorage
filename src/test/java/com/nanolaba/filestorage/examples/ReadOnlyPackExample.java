@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Reading a PackStorage while another application writes it, as in the README.
  */
-class ReadOnlyPackStorageExampleTest {
+class ReadOnlyPackExample {
 
     @TempDir
     Path dir;
