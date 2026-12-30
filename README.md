@@ -450,6 +450,15 @@ The reader keeps its own index and follows the log before every read, even when 
 `rebuild()`. On the same machine, a read after a successful `save()` sees the new version. Over NFS or SMB it
 may appear later.
 
+Every read lists the files in the root directory, even if nothing has changed. Calls on the same reader wait
+for one another while it updates the index. Here is how long `size()` took with different numbers of segments.
+
+| Segments | Linux | Windows |
+| ---: | ---: | ---: |
+| 1 | 0.015 ms | 0.2 ms |
+| 100 | 0.2 ms | 0.6 ms |
+| 1,000 | 1.2 ms | 2.6 ms |
+
 During a save or delete the reader can see a complete entry before the writer forces it to disk. If that fails
 and the writer withdraws the entry, the next read sees the previous version again.
 

@@ -376,7 +376,7 @@ with a `ReadOnlyPackStorage`. It takes no lock on the root and writes nothing.<!
 Чтобы читать файлы [`PackStorage`](#packstorage), пока в него пишет другое приложение, откройте тот же корень<!--ru-->
 через `ReadOnlyPackStorage`. Он не блокирует корень и ничего в него не пишет.<!--ru-->
 
-${widget:import(path='${examples}/ReadOnlyPackStorageExampleTest.java', region='readonlypack', wrap='true')}
+${widget:import(path='${examples}/ReadOnlyPackExample.java', region='readonlypack', wrap='true')}
 
 If the writer uses a `largeStorage`, give the reader a read-only storage over the same files, as above.<!--en-->
 Otherwise leave out `large` and the call to `setLargeStorage()`. `init()` refuses a missing root.<!--en-->
@@ -390,6 +390,22 @@ may appear later.<!--en-->
 Читающее хранилище держит свой индекс и перед каждым чтением дочитывает журнал, даже если `rebuild()` в это<!--ru-->
 время переносит файлы. На той же машине чтение после успешного `save()` видит новую версию. Через NFS или SMB<!--ru-->
 она может появиться позже.<!--ru-->
+
+Every read lists the files in the root directory, even if nothing has changed. Calls on the same reader wait<!--en-->
+for one another while it updates the index. Here is how long `size()` took with different numbers of segments.<!--en-->
+При каждом чтении хранилище получает список файлов в корневом каталоге, даже если ничего не изменилось. Пока<!--ru-->
+один поток обновляет индекс, остальные потоки, которые читают через тот же экземпляр, ждут. Вот сколько времени<!--ru-->
+занял вызов `size()` при разном числе сегментов.<!--ru-->
+
+| Segments | Linux | Windows |<!--en-->
+| Сегментов | Linux | Windows |<!--ru-->
+| ---: | ---: | ---: |
+| 1 | 0.015 ms | 0.2 ms |<!--en-->
+| 100 | 0.2 ms | 0.6 ms |<!--en-->
+| 1,000 | 1.2 ms | 2.6 ms |<!--en-->
+| 1 | 0,015 мс | 0,2 мс |<!--ru-->
+| 100 | 0,2 мс | 0,6 мс |<!--ru-->
+| 1 000 | 1,2 мс | 2,6 мс |<!--ru-->
 
 During a save or delete the reader can see a complete entry before the writer forces it to disk. If that fails<!--en-->
 and the writer withdraws the entry, the next read sees the previous version again.<!--en-->
